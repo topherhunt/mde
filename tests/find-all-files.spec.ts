@@ -11,7 +11,7 @@ import * as os from 'os';
 let app: ElectronApplication;
 let page: Page;
 let tmpDirs: string[] = [];
-// The "Show hidden files" value to put back, since the setting persists in the real mde-state.json.
+// The "Show hidden files" value to put back, since the setting persists in this worker's mde-state.json.
 let hiddenToRestore: boolean | null = null;
 
 function makeTmpDir(): string {
@@ -78,8 +78,8 @@ const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n(FINDME) Tj\n'), Buffer.from([0xe2, 0xe3, 0xcf, 0xd3, 0x0a])]);
 const LATIN1 = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9]), Buffer.from(' FINDME\n')]);
 
-test.describe('Find in all files: which files', () => {
-  test('Replace in All Files rewrites only markdown and plain-text files, leaving every other file byte-identical', async () => {
+test.describe('Find in all files', () => {
+  test('Replace in All Files confirms per kind, rewrites only markdown and plain-text files, and skips and reports a non-UTF-8 file, leaving every other file byte-identical', async () => {
     const untouched: Record<string, Buffer> = {
       'photo.png': PNG,
       'report.pdf': PDF,
@@ -93,13 +93,16 @@ test.describe('Find in all files: which files', () => {
       'sub/b.md': 'two FINDME\n',
       'c.txt': 'three FINDME\n',
       'd.json': '{"x": "FINDME", "y": "FINDME"}\n',
+      'e.csv': 'nothing\n',
       ...untouched,
     });
     await searchAllFiles('FINDME');
     await expect(page.locator('.qa-find-file-match')).toHaveCount(4);
+    await expect(page.locator('.qa-find-unreadable')).toContainText('Skipped 1 file that is not UTF-8 text.');
 
-    await replaceAllFiles('DONE');
+    expect(await replaceAllFiles('DONE')).toBe('Replace 5 in 2 markdown and 2 plain-text files?');
     await expect(page.locator('.toast')).toContainText('Replaced 5 occurrences in 2 markdown and 2 plain-text files.');
+    await expect(page.locator('.toast')).toContainText('Skipped 1 file that is not UTF-8 text.');
     expect(fs.readFileSync(path.join(dir, 'a.md'), 'utf-8')).toBe('one DONE\n');
     expect(fs.readFileSync(path.join(dir, 'sub/b.md'), 'utf-8')).toBe('two DONE\n');
     expect(fs.readFileSync(path.join(dir, 'c.txt'), 'utf-8')).toBe('three DONE\n');
@@ -109,129 +112,95 @@ test.describe('Find in all files: which files', () => {
     }
   });
 
-  test('a plain-text file that is not UTF-8 is skipped by search, reported, and never rewritten', async () => {
-    const dir = await openProject({ 'latin1.txt': LATIN1, 'ok.md': 'FINDME\n' });
-    await searchAllFiles('FINDME');
-    await expect(page.locator('.qa-find-file-match')).toHaveCount(1);
-    await expect(page.locator('.qa-find-unreadable')).toContainText('Skipped 1 file that is not UTF-8 text.');
-
-    await replaceAllFiles('DONE');
-    await expect(page.locator('.toast')).toContainText('Skipped 1 file that is not UTF-8 text.');
-    expect(fs.readFileSync(path.join(dir, 'latin1.txt'))).toEqual(LATIN1);
-    expect(fs.readFileSync(path.join(dir, 'ok.md'), 'utf-8')).toBe('DONE\n');
-  });
-
-  test('a file with unsaved changes in an open tab is skipped and reported', async () => {
-    const dir = await openProject({ 'other.md': 'FINDME\n' });
-    fs.writeFileSync(path.join(dir, 'host.md'), '# Host\n\nFINDME\n');
-    await expect(page.locator('.tiptap')).toContainText('FINDME', { timeout: 5000 });
-    await page.locator('.tiptap h1').click();
-    await page.keyboard.type(' edited');
-    await expect(page.locator('.tab-dirty-dot')).toHaveCount(1);
-
-    await searchAllFiles('FINDME');
-    await replaceAllFiles('DONE');
-    await expect(page.locator('.toast')).toContainText('Skipped 1 file with unsaved changes.');
-    expect(fs.readFileSync(path.join(dir, 'host.md'), 'utf-8')).toBe('# Host\n\nFINDME\n');
-    expect(fs.readFileSync(path.join(dir, 'other.md'), 'utf-8')).toBe('DONE\n');
-  });
-});
-
-test.describe('Find in all files: confirmation', () => {
-  test('the confirmation names how many files of each kind will change', async () => {
-    await openProject({ 'a.md': 'FINDME\n', 'b.md': 'FINDME FINDME\n', 'c.txt': 'FINDME\n', 'd.yaml': 'k: FINDME\n', 'e.csv': 'nothing\n' });
-    await searchAllFiles('FINDME');
-    expect(await replaceAllFiles('DONE')).toBe('Replace 5 in 2 markdown and 2 plain-text files?');
-  });
-
-  test('the confirmation names a single kind, and a single file in the singular', async () => {
-    await openProject({ 'a.md': 'FINDME\n', 'b.md': 'FINDME\n', 'only.txt': 'ZAPME\n' });
+  test('the confirmation names a single kind and a single file in the singular, its count is exactly the replacements made even for overlapping text, and a dirty open file is skipped and reported', async () => {
+    const dir = await openProject({ 'a.md': 'FINDME\n', 'b.md': 'FINDME\n', 'only.txt': 'ZAPME\n', 'overlap.md': 'aaaa\n' });
     await searchAllFiles('FINDME');
     expect(await replaceAllFiles('DONE')).toBe('Replace 2 in 2 markdown files?');
     await page.locator('input[placeholder="Find..."]').fill('ZAPME');
     await expect(page.locator('.qa-find-file-match')).toHaveCount(1, { timeout: 5000 });
     expect(await replaceAllFiles('DONE')).toBe('Replace 1 in 1 plain-text file?');
-  });
 
-  test('the confirmed count is exactly the number of replacements made, even for overlapping text', async () => {
-    const dir = await openProject({ 'a.md': 'aaaa\n' });
-    await searchAllFiles('aa');
+    await page.locator('input[placeholder="Find..."]').fill('aa');
+    await expect(page.locator('.qa-find-file-match')).toHaveCount(1, { timeout: 5000 });
     expect(await replaceAllFiles('b')).toBe('Replace 2 in 1 markdown file?');
-    await expect(page.locator('.toast')).toContainText('Replaced 2 occurrences in 1 markdown file.');
-    expect(fs.readFileSync(path.join(dir, 'a.md'), 'utf-8')).toBe('bb\n');
-  });
-});
+    await expect(page.locator('.toast').last()).toContainText('Replaced 2 occurrences in 1 markdown file.');
+    expect(fs.readFileSync(path.join(dir, 'overlap.md'), 'utf-8')).toBe('bb\n');
 
-test.describe('Find in all files: literal rewrite', () => {
-  test('replacing changes only the matched text: line endings, BOM, whitespace, and non-ASCII survive', async () => {
+    fs.writeFileSync(path.join(dir, 'host.md'), '# Host\n\nSKIPME\n');
+    fs.writeFileSync(path.join(dir, 'a.md'), 'SKIPME\n');
+    await expect(page.locator('.tiptap')).toContainText('SKIPME', { timeout: 5000 });
+    await page.locator('.tiptap h1').click();
+    await page.keyboard.type(' edited');
+    await expect(page.locator('.tab-dirty-dot')).toHaveCount(1);
+    await page.locator('input[placeholder="Find..."]').fill('SKIPME');
+    await expect(page.locator('.find-bar-file-status', { hasText: 'Searching' })).toHaveCount(0, { timeout: 5000 });
+    await replaceAllFiles('DONE');
+    await expect(page.locator('.toast').last()).toContainText('Skipped 1 file with unsaved changes.');
+    expect(fs.readFileSync(path.join(dir, 'host.md'), 'utf-8')).toBe('# Host\n\nSKIPME\n');
+    expect(fs.readFileSync(path.join(dir, 'a.md'), 'utf-8')).toBe('DONE\n');
+  });
+
+  test('replacing changes only the matched text (line endings, BOM, whitespace, and non-ASCII survive), and whole-word leaves the term alone inside a longer word', async () => {
     const files = {
       'crlf.txt': '﻿key: FINDME   \r\n\tindented\r\n\r\n',
       'mixed.md': '# Café\r\nFINDME\n* item  \r\nlast line, no newline FINDME',
       'regexy.md': 'cost $& FINDME $1\n',
     };
-    const dir = await openProject(files);
+    const dir = await openProject({ ...files, 'words.txt': 'cat catalog bobcat cat.\n' });
     await searchAllFiles('FINDME');
     await replaceAllFiles('$&-new');
     for (const [name, original] of Object.entries(files)) {
       expect(fs.readFileSync(path.join(dir, name)), name).toEqual(Buffer.from(original.split('FINDME').join('$&-new'), 'utf-8'));
     }
-  });
 
-  test('whole-word replace leaves the term alone inside a longer word', async () => {
-    const dir = await openProject({ 'a.txt': 'cat catalog bobcat cat.\n' });
-    await searchAllFiles('cat');
+    await page.locator('input[placeholder="Find..."]').fill('cat');
     await page.locator('button[title="Whole Word"]').click();
     await expect(page.locator('.find-bar-count')).toContainText('2 in 1f', { timeout: 5000 });
     await replaceAllFiles('dog');
-    expect(fs.readFileSync(path.join(dir, 'a.txt'), 'utf-8')).toBe('dog catalog bobcat dog.\n');
+    // The first replace's toast is still up, so wait on the file rather than a toast.
+    await expect.poll(() => fs.readFileSync(path.join(dir, 'words.txt'), 'utf-8')).toBe('dog catalog bobcat dog.\n');
   });
 });
 
-test.describe('Show hidden files setting', () => {
+test('Show hidden files: while off, dotfiles are absent from the explorer, Quick Open, and Find in all files; turning it on lists the allowlisted ones right away, and other dotfiles stay hidden', async () => {
   const row = (name: string) => page.locator('.tree-file').filter({ has: page.locator('.tree-name', { hasText: new RegExp(`^${name.replace('.', '\\.')}$`) }) });
+  const dir = await openProject({ '.gitignore': 'FINDME\n', '.env': 'FINDME\n', '.eslintrc': 'FINDME\n', 'notes.md': 'FINDME\n' }, false);
+  await expect(row('notes.md')).toBeVisible({ timeout: 5000 });
+  await expect(row('.gitignore')).toHaveCount(0);
+  await expect(row('.env')).toHaveCount(0);
 
-  test('while off, hidden files are absent from the file explorer, Quick Open, and Find in all files', async () => {
-    const dir = await openProject({ '.gitignore': 'FINDME\n', '.env': 'FINDME\n', 'notes.md': 'FINDME\n' }, false);
-    await expect(row('notes.md')).toBeVisible({ timeout: 5000 });
-    await expect(row('.gitignore')).toHaveCount(0);
-    await expect(row('.env')).toHaveCount(0);
+  await send('quick-open');
+  await expect(page.locator('.quick-open-item', { hasText: 'notes.md' })).toBeVisible();
+  await expect(page.locator('.quick-open-item', { hasText: '.gitignore' })).toHaveCount(0);
+  await expect(page.locator('.quick-open-item', { hasText: '.env' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
-    await send('quick-open');
-    await expect(page.locator('.quick-open-item', { hasText: 'notes.md' })).toBeVisible();
-    await expect(page.locator('.quick-open-item', { hasText: '.gitignore' })).toHaveCount(0);
-    await expect(page.locator('.quick-open-item', { hasText: '.env' })).toHaveCount(0);
-    await page.keyboard.press('Escape');
+  await searchAllFiles('FINDME');
+  await expect(page.locator('.qa-find-file-match')).toHaveCount(1);
+  await replaceAllFiles('DONE');
+  expect(fs.readFileSync(path.join(dir, '.gitignore'), 'utf-8')).toBe('FINDME\n');
+  expect(fs.readFileSync(path.join(dir, '.env'), 'utf-8')).toBe('FINDME\n');
 
-    await searchAllFiles('FINDME');
-    await expect(page.locator('.qa-find-file-match')).toHaveCount(1);
-    await replaceAllFiles('DONE');
-    expect(fs.readFileSync(path.join(dir, '.gitignore'), 'utf-8')).toBe('FINDME\n');
-    expect(fs.readFileSync(path.join(dir, '.env'), 'utf-8')).toBe('FINDME\n');
-  });
+  await send('open-settings');
+  const toggle = page.locator('.qa-settings-show-hidden');
+  await expect(toggle).not.toBeChecked();
+  await page.locator('.settings-toggle', { has: toggle }).click();
+  await expect(toggle).toBeChecked();
+  await page.locator('.qa-settings-close').click();
 
-  test('turning it on in Settings lists the allowlisted dotfiles right away, and other dotfiles stay hidden', async () => {
-    await openProject({ '.gitignore': 'FINDME\n', '.eslintrc': 'FINDME\n', 'notes.md': 'FINDME\n' }, false);
-    await expect(row('notes.md')).toBeVisible({ timeout: 5000 });
-    await expect(row('.gitignore')).toHaveCount(0);
+  await expect(row('.gitignore')).toBeVisible({ timeout: 5000 });
+  await expect(row('.env')).toBeVisible();
+  await expect(row('.eslintrc')).toHaveCount(0);
+  await send('quick-open');
+  await expect(page.locator('.quick-open-item', { hasText: '.gitignore' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // notes.md now says DONE, so only the two allowlisted dotfiles still match.
+  await page.locator('input[placeholder="Find..."]').fill('');
+  await page.locator('input[placeholder="Find..."]').fill('FINDME');
+  await expect(page.locator('.qa-find-file-match')).toHaveCount(2, { timeout: 5000 });
 
-    await send('open-settings');
-    const toggle = page.locator('.qa-settings-show-hidden');
-    await expect(toggle).not.toBeChecked();
-    await page.locator('.settings-toggle', { has: toggle }).click();
-    await expect(toggle).toBeChecked();
-    await page.locator('.qa-settings-close').click();
-
-    await expect(row('.gitignore')).toBeVisible({ timeout: 5000 });
-    await expect(row('.eslintrc')).toHaveCount(0);
-    await send('quick-open');
-    await expect(page.locator('.quick-open-item', { hasText: '.gitignore' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await searchAllFiles('FINDME');
-    await expect(page.locator('.qa-find-file-match')).toHaveCount(2);
-
-    await send('open-settings');
-    await page.locator('.settings-toggle', { has: page.locator('.qa-settings-show-hidden') }).click();
-    await page.locator('.qa-settings-close').click();
-    await expect(row('.gitignore')).toHaveCount(0, { timeout: 5000 });
-  });
+  await send('open-settings');
+  await page.locator('.settings-toggle', { has: page.locator('.qa-settings-show-hidden') }).click();
+  await page.locator('.qa-settings-close').click();
+  await expect(row('.gitignore')).toHaveCount(0, { timeout: 5000 });
 });

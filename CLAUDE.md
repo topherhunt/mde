@@ -166,7 +166,11 @@ Playwright in Electron mode. Tests live in `tests/`. Run with `npm test`. The `p
 
 **Tests MUST be headless.** No windows should pop up when tests run. The main process checks for `--test-headless` in `process.argv` and sets `show: false` on the BrowserWindow. The test helper passes this flag automatically via `electron.launch({ args: [mainPath, '--test-headless'] })`.
 
-**When troubleshooting test failures, run one test or one grep pattern first**, not the full suite. The full suite takes ~20s; a single test takes <1s. Use `--grep "test name fragment"` to isolate.
+**When troubleshooting test failures, run one test or one grep pattern first**, not the full suite. The full suite takes ~45s; a single test takes a few seconds. Use `--grep "test name fragment"` to isolate.
+
+**The suite runs `fullyParallel` on 5 workers.** Each worker launches Electron with its own `--test-user-data` dir (wiped by `tests/global-setup.ts`), so `mde-state.json` is per worker: a test that flips a persisted setting must put it back. A test that touches the real macOS pasteboard must carry `@clipboard` in its title, which routes it to a 1-worker project. A flake that only shows up in the full run is usually a race the parallel load exposed -- wait on the thing the app does, not on a fixed timeout.
+
+**Tests share one launch across several scenarios** -- the launch is the expensive part. Open each scenario's file under its own name and wait on `.tab.active`; act on `.tiptap:visible` (hidden tabs stay mounted); match an earlier toast with `.toast.last()` or `hasText`; scope checkpoint change rows to `.qa-vc-panel` (the history tab mounts the same list hidden). Cmd+W is a menu accelerator a synthetic keypress never reaches -- close tabs with `.tab-close`.
 
 **All features need E2E test coverage.** Conversion features (PDF, DOCX import) are especially important to test since they depend on external libraries and webpack bundling behavior that can break silently.
 
@@ -180,7 +184,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-350 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+175 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 

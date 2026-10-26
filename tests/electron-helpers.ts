@@ -1,6 +1,7 @@
 import { _electron as electron, ElectronApplication, Page } from 'playwright';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
 
 const APP_DIR = path.resolve(__dirname, '..');
 
@@ -25,13 +26,24 @@ export function builtStatusWorkerPath(): string {
   return path.join(path.dirname(findWebpackMain()), 'statusWorker.cjs');
 }
 
+/** Prefix of each worker's userData dir; global-setup.ts clears them before a run. */
+export const TEST_USER_DATA_PREFIX = 'mde-test-userdata-';
+
+// One userData dir per parallel slot: launches within a worker share it (so a relaunch sees what
+// the last launch saved), but concurrent workers never race on the same mde-state.json.
+function testUserDataDir(): string {
+  const slot = process.env.TEST_PARALLEL_INDEX;
+  if (slot === undefined) throw new Error('launchApp must run inside a Playwright worker');
+  return path.join(os.tmpdir(), TEST_USER_DATA_PREFIX + slot);
+}
+
 export async function launchApp(
   extraArgs: string[] = []
 ): Promise<{ app: ElectronApplication; page: Page }> {
   const mainPath = findWebpackMain();
 
   const app = await electron.launch({
-    args: [mainPath, '--test-headless', ...extraArgs],
+    args: [mainPath, '--test-headless', `--test-user-data=${testUserDataDir()}`, ...extraArgs],
   });
 
   // Never let a test open the user's browser. URLs are recorded for tests to assert on instead.

@@ -121,6 +121,11 @@ const windowStates = new Map<BrowserWindow, WindowState>();
 
 const isTest = process.argv.includes('--test-headless');
 
+// Parallel test workers each pass their own userData dir, so they never share mde-state.json
+// with each other or with the user's real one. Must run before anything reads the path.
+const testUserDataArg = process.argv.find(a => a.startsWith('--test-user-data='));
+if (testUserDataArg) app.setPath('userData', testUserDataArg.slice('--test-user-data='.length));
+
 // Tests cannot wait ten minutes for a checkpoint. `--vc-eligibility-ms=N` and
 // `--vc-poll-ms=N` collapse the whole cadence into milliseconds; both are absent in
 // normal runs, leaving the defaults in checkpointer.ts untouched.
