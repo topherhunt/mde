@@ -15,7 +15,7 @@ import { TextSelection, NodeSelection, Plugin, PluginKey } from '@tiptap/pm/stat
 import { Decoration, DecorationSet, EditorProps as PMEditorProps } from '@tiptap/pm/view';
 import { Fragment, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Tab } from '../types';
-import { findHeadingByAnchor, loadMarkdown, markdownToHtml } from '../utils/markdown';
+import { CLEAN_UP_EVENT, cleanUpFormatting, findHeadingByAnchor, loadMarkdown, markdownToHtml } from '../utils/markdown';
 import { SourceSyntax } from '../utils/sourceSyntax';
 import { ImageNode } from '../utils/imageNode';
 import { dirname } from '../utils/paths';
@@ -1111,6 +1111,8 @@ export function docSignature(doc: any): string {
   return JSON.stringify(doc.toJSON(), (key, value) => (key === 'folded' ? undefined : value));
 }
 
+const CLEANED_UP = 'cleaned-up';
+
 export const foldKey = new PluginKey('codeFolding');
 // Tags every transaction that changes a `folded` attribute. Two consumers care: the
 // fold-state persistence hook in this file, and the dirty-tracking baseline (a fold
@@ -1948,6 +1950,28 @@ export default function Editor({
     dom.addEventListener(IMAGE_DELETE_EVENT, onDelete);
     return () => dom.removeEventListener(IMAGE_DELETE_EVENT, onDelete);
   }, [editor]);
+
+  // Edit > Clean Up Formatting changes the text the next save writes, not the document, so the
+  // buffer is held dirty until saved: no document matches the CLEANED_UP snapshot, and the save's
+  // dirty->clean edge re-baselines it.
+  useEffect(() => {
+    if (!editor) return;
+    const dom = editor.view.dom;
+    const onCleanUp = () => {
+      const result = cleanUpFormatting(editor);
+      if (result === 'cleaned') {
+        cleanDocRef.current = CLEANED_UP;
+        onDirtyChange(true);
+        onToast('Formatting cleaned up.');
+      } else if (result === 'already-clean') {
+        onToast('The formatting is already clean.');
+      } else {
+        onToast('Cleaning up would have changed the document, so nothing was changed.', 'danger');
+      }
+    };
+    dom.addEventListener(CLEAN_UP_EVENT, onCleanUp);
+    return () => dom.removeEventListener(CLEAN_UP_EVENT, onCleanUp);
+  }, [editor, onDirtyChange, onToast]);
 
   useEffect(() => {
     if (!editor || loadedRef.current) return;

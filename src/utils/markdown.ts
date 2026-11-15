@@ -158,37 +158,51 @@ export function documentToHtml(editor: Editor, md: string): string {
   return `<pre data-frontmatter="${fm.close}"><code class="language-yaml">${escapeHtml(fm.body)}</code></pre>${markdownToHtml(editor, md.slice(fm.end))}`;
 }
 
-// What a save needs to know about the file as it was loaded.
+// What a save needs to know about the file as it was loaded (or as Clean Up Formatting rewrote
+// it).
 interface LoadedSource {
   raw: string;
   normalized: string; // `raw` with LF line endings
   crlf: boolean;
   source: Blocks; // the file's blocks; empty when they didn't line up 1:1 with `base`
-  base: string[]; // the conservative serialization's blocks right after load
+  base: string[]; // the conservative serialization's blocks when this source was recorded
   baseText: string;
+  style: 'preferred' | 'canonical'; // how edited blocks are written
 }
 
 const loaded = new WeakMap<Editor, LoadedSource>();
 
-// THE way a file's text becomes the editor's document (first load and reload alike): a manual
-// transaction kept out of undo history, never `setContent`.
-export function loadMarkdown(editor: Editor, raw: string): void {
-  const normalized = raw.replace(/\r\n?/g, '\n');
-  const crlf = (raw.match(/\r\n/g) || []).length * 2 > (normalized.match(/\n/g) || []).length;
-  const doc = createNodeFromContent(documentToHtml(editor, normalized), editor.schema, { slice: false });
-  const { tr } = editor.state;
-  tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
-  tr.setMeta('addToHistory', false);
-  editor.view.dispatch(tr);
+function loadedSource(editor: Editor): LoadedSource {
+  const src = loaded.get(editor);
+  if (!src) throw new Error('MDE: saving an editor whose document was never loaded through loadMarkdown');
+  return src;
+}
 
-  const baseText = canonicalize(serializeMarkdown(editor, editor.state.doc, false));
+const toLF = (text: string) => text.replace(/\r\n?/g, '\n');
+
+// Records `raw` as the text the editor's current document came from.
+function recordSource(editor: Editor, raw: string, style: LoadedSource['style']): void {
+  const normalized = toLF(raw);
+  const crlf = (raw.match(/\r\n/g) || []).length * 2 > (normalized.match(/\n/g) || []).length;
+  const baseText = canonicalize(serializeMarkdown(editor, editor.state.doc, 'conservative'));
   const base = splitBlocks(baseText).blocks;
   let source = splitBlocks(normalized);
   if (source.blocks.length !== base.length) {
     console.error(`MDE: the file has ${source.blocks.length} top-level blocks but its serialization has ${base.length}; saves will rewrite every block.`);
     source = { blocks: [], gaps: [source.gaps[source.gaps.length - 1]] };
   }
-  loaded.set(editor, { raw, normalized, crlf, source, base: source.blocks.length ? base : [], baseText });
+  loaded.set(editor, { raw, normalized, crlf, source, base: source.blocks.length ? base : [], baseText, style });
+}
+
+// THE way a file's text becomes the editor's document (first load and reload alike): a manual
+// transaction kept out of undo history, never `setContent`.
+export function loadMarkdown(editor: Editor, raw: string): void {
+  const doc = createNodeFromContent(documentToHtml(editor, toLF(raw)), editor.schema, { slice: false });
+  const { tr } = editor.state;
+  tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
+  tr.setMeta('addToHistory', false);
+  editor.view.dispatch(tr);
+  recordSource(editor, raw, 'preferred');
 }
 
 // A document's identity for save verification: its JSON minus the attributes that only
@@ -203,30 +217,28 @@ function reparseKey(editor: Editor, md: string): string {
 
 export const Markdown = {
   // The file to write. Untouched blocks keep their source text; edited ones are written in the
-  // file's own syntax with minimal escaping. Either refinement is kept only if the result
-  // reparses to the same document as the plain conservative serialization, which is the
-  // fallback. -> notes: Markdown serialization
+  // file's own syntax (or canonically, after Clean Up Formatting) with minimal escaping. Either
+  // refinement is kept only if the result reparses to the same document as the plain
+  // conservative serialization, which is the fallback. -> notes: Markdown serialization
   serialize(editor: Editor): string {
-    const src = loaded.get(editor);
-    if (!src) throw new Error('MDE: saving an editor whose document was never loaded through loadMarkdown');
-    const conservative = canonicalize(serializeMarkdown(editor, editor.state.doc, false));
+    const src = loadedSource(editor);
+    const conservative = canonicalize(serializeMarkdown(editor, editor.state.doc, 'conservative'));
     if (conservative === src.baseText) return src.raw;
 
     const current = splitBlocks(conservative);
-    const preferred = splitBlocks(canonicalize(serializeMarkdown(editor, editor.state.doc, true)));
+    const styled = splitBlocks(canonicalize(serializeMarkdown(editor, editor.state.doc, src.style)));
     const candidates: [string, string][] = [];
-    if (preferred.blocks.length === current.blocks.length) {
-      candidates.push(['style-preserving', assemble(src.source, src.base, current, preferred.blocks)]);
+    if (styled.blocks.length === current.blocks.length) {
+      candidates.push(['style-preserving', assemble(src.source, src.base, current, styled.blocks)]);
     } else {
-      console.error(`MDE: the style-preserving serialization has ${preferred.blocks.length} blocks, the conservative one ${current.blocks.length}.`);
+      console.error(`MDE: the ${src.style} serialization has ${styled.blocks.length} blocks, the conservative one ${current.blocks.length}.`);
     }
     candidates.push(['block-preserving', assemble(src.source, src.base, current, current.blocks)]);
 
     let output = conservative;
     // A candidate passes if it reloads as the document on screen, or failing that as the
     // conservative save would (which drops what no save keeps, e.g. a trailing empty
-    // paragraph, but is itself not always faithful, e.g. it splits adjacent lists with a
-    // blank line that reloads as an empty paragraph).
+    // paragraph, but is itself not always faithful).
     const expected = [docKey(editor.state.doc), reparseKey(editor, conservative)];
     for (const [name, candidate] of candidates) {
       if (expected.indexOf(reparseKey(editor, candidate)) >= 0) {
@@ -239,3 +251,87 @@ export const Markdown = {
     return src.crlf ? output.replace(/\n/g, '\r\n') : output;
   },
 };
+
+// --- Clean Up Formatting ---
+
+// A backslash before ASCII punctuation: the only escapes Markdown has.
+const ESCAPE = /\\[!-/:-@[-`{-~]/g;
+// Past this many escapes in one block, trying each is too slow; the block keeps minimalEscape's.
+const MAX_ESCAPES_TRIED = 200;
+
+// Drops every backslash escape in `block` whose removal leaves it reparsing the same.
+// Sequential, so two escapes that are each removable but not both keep one.
+function dropNeedlessEscapes(editor: Editor, block: string): string {
+  const count = (block.match(ESCAPE) || []).length;
+  if (!count || count > MAX_ESCAPES_TRIED) return block;
+  const key = reparseKey(editor, block);
+  let out = block;
+  for (let i = out.indexOf('\\'); i >= 0; i = out.indexOf('\\', i + 1)) {
+    if (!/[!-/:-@[-`{-~]/.test(out.charAt(i + 1))) continue;
+    const without = out.slice(0, i) + out.slice(i + 1);
+    if (reparseKey(editor, without) === key) out = without;
+    else i++; // the escaped character itself
+  }
+  return out;
+}
+
+// Drops trailing whitespace from each line of `block` whose removal leaves it reparsing the same
+// (an empty list item or heading). A line ending in a two-space hard break is left alone.
+function dropTrailingSpaces(editor: Editor, block: string): string {
+  const lines = block.split('\n');
+  const candidates = lines.filter((line) => /[ \t]$/.test(line) && !/\S {2}$/.test(line)).length;
+  if (!candidates || candidates > MAX_ESCAPES_TRIED) return block;
+  const key = reparseKey(editor, block);
+  for (let i = 0; i < lines.length; i++) {
+    if (!/[ \t]$/.test(lines[i]) || /\S {2}$/.test(lines[i])) continue;
+    const kept = lines[i];
+    lines[i] = kept.replace(/[ \t]+$/, '');
+    if (reparseKey(editor, lines.join('\n')) !== key) lines[i] = kept;
+  }
+  return lines.join('\n');
+}
+
+function mapBlocks(text: string, f: (block: string, i: number) => string): string {
+  const { blocks, gaps } = splitBlocks(text);
+  return blocks.reduce((out, block, i) => out + f(block, i) + gaps[i + 1], gaps[0]);
+}
+
+export const CLEAN_UP_EVENT = 'mde-clean-up-formatting';
+
+export type CleanUpResult = 'cleaned' | 'already-clean' | 'unsafe';
+
+// Rewrites the buffer's whole file in canonical Markdown: records the canonical text as the
+// buffer's source, so the next save writes it. The document itself is untouched, and the text
+// must reparse to exactly what a save would have written. Blocks the canonical writer gets
+// wrong fall back to their conservative text. -> notes: Markdown serialization
+export function cleanUpFormatting(editor: Editor): CleanUpResult {
+  const src = loadedSource(editor);
+  const saved = toLF(Markdown.serialize(editor));
+  const expected = reparseKey(editor, saved);
+  const doc = editor.state.doc;
+
+  let text = canonicalize(serializeMarkdown(editor, doc, 'canonical'));
+  if (reparseKey(editor, text) !== expected) {
+    console.error('MDE: clean up: the canonical text would not reload as the same document; cleaning block by block.');
+    const conservative = splitBlocks(canonicalize(serializeMarkdown(editor, doc, 'conservative'))).blocks;
+    const canonical = text;
+    const canonicalCount = splitBlocks(canonical).blocks.length;
+    if (canonicalCount !== conservative.length) {
+      console.error(`MDE: clean up: the canonical serialization has ${canonicalCount} blocks, the conservative one ${conservative.length}; left the file as it is.`);
+      return 'unsafe';
+    }
+    text = mapBlocks(canonical, (block, i) =>
+      reparseKey(editor, block) === reparseKey(editor, conservative[i]) ? block : conservative[i]);
+    if (reparseKey(editor, text) !== expected) {
+      console.error('MDE: clean up: the block-by-block text would not reload as the same document either; left the file as it is.');
+      return 'unsafe';
+    }
+  }
+  const minimized = mapBlocks(text, (block) => dropNeedlessEscapes(editor, dropTrailingSpaces(editor, block)));
+  if (reparseKey(editor, minimized) === expected) text = minimized;
+  else console.error('MDE: clean up: tidying escapes and trailing spaces block by block changed the document; kept them.');
+
+  if (text === saved) return 'already-clean';
+  recordSource(editor, src.crlf ? text.replace(/\n/g, '\r\n') : text, 'canonical');
+  return 'cleaned';
+}

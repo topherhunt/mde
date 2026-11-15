@@ -28,6 +28,7 @@ MDE fills some gaps between Obsidian and VS Code for Markdown editing:
 - **Find and replace** -- match highlighting, case-sensitive and whole-word filters, inline replace-all confirmation; search and replace across the whole project touches only Markdown and plain-text files
 - **Quick Open** -- Cmd+O fuzzy file search across the project
 - **Standard editing tools** -- links, code blocks, tables
+- **Your Markdown stays yours** -- saving leaves untouched parts of a file byte-for-byte as they were and writes edits in the file's own style (its bullet characters, `__bold__`, setext headings), with no needless backslashes. Edit > **Clean Up Formatting** rewrites the open document in plain canonical Markdown instead: `-` bullets, `**bold**`, `#` headings, two-space line breaks, and only the backslashes that are really needed
 - **Plain-text files** -- `.txt`, `.json`, `.yaml`, `.gitignore`, `.env` and other text files open in a simple monospace editor that saves exactly what you typed: no reformatting, no whitespace or line-ending changes. Dotfiles like `.gitignore` and `.env` are listed only when Settings > Show hidden files is on
 - **DOCX and PDF import** -- previews on click (with headings, bookmarks, or pages in the outline) and converts to Markdown on request, preserving structure (tables, headings, columns) where possible (not perfect!)
 - **PDF and DOCX export** -- File > Export, or right-click a document (in the sidebar or its tab), to write a PDF or Word file beside it, with real headings, lists, tables, colors and working links to headings

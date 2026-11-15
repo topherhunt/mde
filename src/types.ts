@@ -250,6 +250,7 @@ export interface MdeAPI {
   onOpenSettings: (callback: () => void) => () => void;
   onToggleCodeBlock: (callback: () => void) => () => void;
   onCopyAsMarkdown: (callback: () => void) => () => void;
+  onCleanUpFormatting: (callback: () => void) => () => void;
   onInsertLink: (callback: () => void) => () => void;
   getSpellcheck: () => Promise<boolean>;
   setSpellcheck: (enabled: boolean) => Promise<void>;

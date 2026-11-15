@@ -65,6 +65,7 @@ Short form. Follow the `-> notes:` pointer before changing any of these.
 - tiptap-markdown runs with `html: false`, so raw HTML tags are literal text. The text node serializer skips `escapeHTML` so prose like "Apples > oranges." survives verbatim. A lone `~` and the brackets of a `[[wikilink]]` are deliberately un-escaped on save. -> notes: Markdown serialization
 - Highlight and text color are MDE syntax (`==x==`, `=={blue}x==`, `[x]{red}`) in `utils/colorMarks.ts`; files store palette NAMES, CSS picks the per-theme shade. The text-color rule MUST decline in markdown-it's silent mode, or colored words inside link text break the link. Both marks outrank Link (so they render outside it) and are `mixable`. Inline code no longer excludes them. -> notes: Markdown serialization
 - Images are an inline atom node (`utils/imageNode.ts`). Local files load via the `mde-file://local/` protocol, relative to the document's folder; a missing one shows a placeholder and its reference is left alone. A paste, drop, or toolbar insert carrying images opens `PasteImagesDialog` (save beside the doc / keep links / remove) -- never insert a `data:` URL. Removing an image's last reference to a file that displayed is held back by `ImageDeleteGuard` until `DeleteImageDialog` is answered; trash only, never a permanent delete. `MarkdownTable` overrides tiptap-markdown's table serializer, which dropped image-only cells. -> notes: Markdown serialization
+- Edit > Clean Up Formatting never touches the document: it records verified canonical text as the buffer's source (`recordSource(..., 'canonical')`) and holds the tab dirty with the `CLEANED_UP` sentinel until saved. -> notes: Markdown serialization
 - `LeadingParagraph` guarantees a document never starts with a code fence. -> notes: Editor wiring
 - Syntax highlighting is deliberately OFF. Plain `CodeBlock`, not `CodeBlockLowlight`. The copy button is a NodeView. -> notes: Editor wiring
 - ProseMirror decorations power find-match highlighting and link-bar selection preservation. Always clean up decoration plugins on unmount.
@@ -185,7 +186,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-179 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+185 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 

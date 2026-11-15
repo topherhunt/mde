@@ -5,12 +5,20 @@ import { escapeColorSyntax } from './colorMarks';
 
 // Remembers which of Markdown's equivalent spellings the file used for each piece of syntax, as
 // an `md` attribute on the node or mark (`data-md` in the parsed HTML), so an edited block is
-// written back in the file's own style. The serializer has two modes:
+// written back in the file's own style. The serializer has three modes:
 // - conservative (the default, and every caller tiptap-markdown knows about): one canonical
 //   spelling, prosemirror-markdown's full escaping. Ignores `md`.
-// - preferred (`serializeMarkdown(editor, doc, true)`): the stored spellings and minimal
-//   escaping. Its output is only ever used after `Markdown.serialize` has verified it reparses
-//   to the same document. -> notes: Markdown serialization
+// - preferred: the stored spellings and minimal escaping.
+// - canonical (Clean Up Formatting): the default spellings, two-space hard breaks, and minimal
+//   escaping.
+// Output of the last two is only ever used after it is verified to reparse to the same
+// document. -> notes: Markdown serialization
+
+export type SerializeMode = 'conservative' | 'preferred' | 'canonical';
+
+// Whether the stored spellings apply, and whether escaping is minimal.
+const ownStyle = (state: any) => state.mode === 'preferred';
+const minimal = (state: any) => state.mode !== 'conservative';
 
 const BULLETS = ['-', '*', '+'];
 const ORDERED = ['.', ')'];
@@ -111,16 +119,16 @@ interface InlineSpan { start: number; open: string; end?: number; close?: string
 
 class SourceState extends (MarkdownSerializerState as any) {
   inTable = false;
-  preferred: boolean;
+  mode: SerializeMode;
   // Spans of `expelEnclosingWhitespace` marks; a closed one is trimmed once no open span sits
   // above it on the stack.
   inlines: InlineSpan[] = [];
   // The delimiter each open bold/italic was written with, so its close matches.
   openDelims: Record<string, string> = {};
 
-  constructor(nodes: any, marks: any, preferred: boolean) {
+  constructor(nodes: any, marks: any, mode: SerializeMode) {
     super(nodes, marks, { hardBreakNodeName: 'hardBreak' });
-    this.preferred = preferred;
+    this.mode = mode;
   }
 
   render(node: any, parent: any, index: number): void {
@@ -168,7 +176,7 @@ function listMarker(state: any, parent: any, index: number, choices: string[]): 
   const node = parent.child(index);
   const above = index > 0 ? parent.child(index - 1) : null;
   const prev = above && above.type === node.type ? listMarker(state, parent, index - 1, choices) : null;
-  const want = state.preferred && choices.includes(node.attrs.md) ? node.attrs.md : choices[0];
+  const want = ownStyle(state) && choices.includes(node.attrs.md) ? node.attrs.md : choices[0];
   return want === prev ? choices.find((c) => c !== prev) as string : want;
 }
 
@@ -203,7 +211,7 @@ function underscoreFits(state: any, mark: any, parent: any, index: number): bool
 function emphasis(name: string, star: string, underscore: string) {
   return {
     open(state: any, mark: any, parent: any, index: number) {
-      const delim = state.preferred && mark.attrs.md === underscore && underscoreFits(state, mark, parent, index) ? underscore : star;
+      const delim = ownStyle(state) && mark.attrs.md === underscore && underscoreFits(state, mark, parent, index) ? underscore : star;
       state.openDelims[name] = delim;
       return delim;
     },
@@ -217,9 +225,11 @@ function emphasis(name: string, star: string, underscore: string) {
   };
 }
 
-// The text written before a hard break's newline: its own spelling, else the one most of its
-// paragraph's breaks use, else a backslash.
-function breakSpelling(node: any, parent: any): string {
+// The text written before a hard break's newline. Canonical: none for a soft line break (with
+// any stray trailing space dropped), two spaces for a hard one. Otherwise its own spelling, else
+// the one most of its paragraph's breaks use, else a backslash.
+function breakSpelling(state: any, node: any, parent: any): string {
+  if (state.mode === 'canonical') return node.attrs.md === '' || node.attrs.md === ' ' ? '' : '  ';
   if (node.attrs.md !== null) return node.attrs.md;
   const counts = new Map<string, number>();
   parent.forEach((child: any) => {
@@ -231,13 +241,21 @@ function breakSpelling(node: any, parent: any): string {
   return best;
 }
 
+// A list directly after a list of its type is written on the next line: prosemirror-markdown
+// puts blank lines between them, which MDE loads as a separator paragraph between the lists.
+function closeAdjacentList(state: any, node: any, parent: any, index: number): void {
+  if (minimal(state) && index > 0 && parent.child(index - 1).type === node.type) state.flushClose(1);
+}
+
 function nodeOverrides(original: Record<string, any>): Record<string, any> {
   return {
     bulletList(state: any, node: any, parent: any, index: number) {
       const marker = listMarker(state, parent, index, BULLETS);
+      closeAdjacentList(state, node, parent, index);
       state.renderList(node, '  ', () => `${marker} `);
     },
     orderedList(state: any, node: any, parent: any, index: number) {
+      closeAdjacentList(state, node, parent, index);
       const start = node.attrs.start ?? 1;
       const width = String(start + node.childCount - 1).length;
       const sep = listMarker(state, parent, index, ORDERED);
@@ -247,7 +265,7 @@ function nodeOverrides(original: Record<string, any>): Record<string, any> {
       });
     },
     heading(state: any, node: any, parent: any, index: number) {
-      if (!(state.preferred && node.attrs.md && node.attrs.level <= 2 && node.textContent.trim())) {
+      if (!(ownStyle(state) && node.attrs.md && node.attrs.level <= 2 && node.textContent.trim())) {
         original.heading(state, node, parent, index);
         return;
       }
@@ -259,7 +277,7 @@ function nodeOverrides(original: Record<string, any>): Record<string, any> {
       state.closeBlock(node);
     },
     horizontalRule(state: any, node: any) {
-      state.write(state.preferred && node.attrs.md ? node.attrs.md : '---');
+      state.write(ownStyle(state) && node.attrs.md ? node.attrs.md : '---');
       state.closeBlock(node);
     },
     codeBlock(state: any, node: any, parent: any, index: number) {
@@ -272,7 +290,7 @@ function nodeOverrides(original: Record<string, any>): Record<string, any> {
         state.closeBlock(node);
         return;
       }
-      const md: string | null = state.preferred ? node.attrs.md : null;
+      const md: string | null = ownStyle(state) ? node.attrs.md : null;
       // Indented code can't express an empty block or blank first/last lines.
       if (md === 'indent' && text.trim() && !/^\s*\n|\n\s*$/.test(text)) {
         text.split('\n').forEach((line, i, lines) => {
@@ -291,7 +309,7 @@ function nodeOverrides(original: Record<string, any>): Record<string, any> {
       state.closeBlock(node);
     },
     text(state: any, node: any, parent: any, index: number) {
-      if (!state.preferred) {
+      if (!minimal(state)) {
         original.text(state, node, parent, index);
         return;
       }
@@ -310,14 +328,14 @@ function nodeOverrides(original: Record<string, any>): Record<string, any> {
       state.text(escapeColorSyntax(escaped), false);
     },
     hardBreak(state: any, node: any, parent: any, index: number) {
-      if (state.inTable || !state.preferred) {
+      if (state.inTable || !minimal(state)) {
         original.hardBreak(state, node, parent, index);
         return;
       }
       // A break with only breaks after it is dropped, as the original does.
       for (let i = index + 1; i < parent.childCount; i++) {
         if (parent.child(i).type !== node.type) {
-          state.write(`${breakSpelling(node, parent)}\n`);
+          state.write(`${breakSpelling(state, node, parent)}\n`);
           return;
         }
       }
@@ -330,17 +348,37 @@ const MARK_OVERRIDES = {
   italic: emphasis('italic', '*', '_'),
 };
 
-// Serializes `content` in either mode. The editor's own `serializer.serialize` is this function
+// `<me@example.com>` loads as a mailto: link whose text omits the scheme. prosemirror-markdown
+// only writes the URL form back as an autolink, so this one would become `[me@...](mailto:me@...)`.
+function isEmailAutolink(mark: any, parent: any, index: number): boolean {
+  const content = parent.child(index);
+  if (mark.attrs.title || !content.isText || mark.attrs.href !== `mailto:${content.text}`) return false;
+  if (!/^[^\s<>@]+@[^\s<>@]+$/.test(content.text) || content.marks[content.marks.length - 1] !== mark) return false;
+  return index === parent.childCount - 1 || !mark.isInSet(parent.child(index + 1).marks);
+}
+
+function link(original: any) {
+  return {
+    ...original,
+    open(state: any, mark: any, parent: any, index: number) {
+      if (!minimal(state) || !isEmailAutolink(mark, parent, index)) return original.open(state, mark, parent, index);
+      state.inAutolink = true;
+      return '<';
+    },
+  };
+}
+
+// Serializes `content` in any mode. The editor's own `serializer.serialize` is this function
 // in conservative mode (see SourceSyntax.onCreate), so every existing caller is unchanged.
-export function serializeMarkdown(editor: any, content: any, preferred: boolean): string {
+export function serializeMarkdown(editor: any, content: any, mode: SerializeMode): string {
   const serializer = editor.storage.markdown.serializer;
   const nodes = serializer.nodes;
-  const state = new SourceState({ ...nodes, ...nodeOverrides(nodes) }, { ...serializer.marks, ...MARK_OVERRIDES }, preferred);
+  const state = new SourceState({ ...nodes, ...nodeOverrides(nodes) }, { ...serializer.marks, ...MARK_OVERRIDES, link: link(serializer.marks.link) }, mode);
   state.renderContent(content);
   return state.out;
 }
 
-// --- Minimal escaping (preferred mode) ---
+// --- Minimal escaping (preferred and canonical modes) ---
 
 const ASCII_PUNCT = /[!-/:-@[-`{-~]/;
 const isSpace = (ch: string) => ch === '' || /\s/.test(ch);
@@ -432,6 +470,6 @@ export const SourceSyntax = Extension.create({
 
   onCreate() {
     const { serializer } = (this.editor.storage as any).markdown;
-    serializer.serialize = (content: any) => serializeMarkdown(this.editor, content, false);
+    serializer.serialize = (content: any) => serializeMarkdown(this.editor, content, 'conservative');
   },
 });

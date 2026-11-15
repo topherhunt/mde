@@ -17,6 +17,7 @@ import ImportPreview from './ImportPreview';
 import ImagePreview from './ImagePreview';
 import PlainTextEditor, { PlainTextHandle } from './PlainTextEditor';
 import { fileKind } from '../utils/fileKinds';
+import { CLEAN_UP_EVENT } from '../utils/markdown';
 import { DeleteConfirmDialog, ExportConflictDialog, copyFilePath, relativeToProject } from './FileContextMenu';
 import { markdownToDoc, exportableDoc, docToPdfHtml, docToDocx, ExportFormat } from '../utils/exportDocument';
 import { Editor as TipTapEditor } from '@tiptap/react';
@@ -849,6 +850,15 @@ export default function App() {
       window.mde.onCopyAsMarkdown(() => {
         const ed = editorsRef.current.get(state.tabs[state.activeTabIndex]?.id);
         if (ed) copySelectionAsMarkdown(ed);
+      }),
+      window.mde.onCleanUpFormatting(() => {
+        const tab = state.tabs[state.activeTabIndex];
+        const ed = tab && !tab.view && !tab.plainText && !tab.readOnly ? editorsRef.current.get(tab.id) : undefined;
+        if (!ed) {
+          showToast('Open a Markdown document to clean up its formatting.', 'danger');
+          return;
+        }
+        ed.view.dom.dispatchEvent(new CustomEvent(CLEAN_UP_EVENT));
       }),
       window.mde.onShowKeyboardShortcuts(openKeyboardShortcuts),
       window.mde.onShowWordCount(() => setWordCountOpen(true)),

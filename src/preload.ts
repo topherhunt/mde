@@ -175,6 +175,12 @@ const api = {
     return () => ipcRenderer.removeListener('copy-as-markdown', handler);
   },
 
+  onCleanUpFormatting: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('clean-up-formatting', handler);
+    return () => ipcRenderer.removeListener('clean-up-formatting', handler);
+  },
+
   onInsertLink: (callback: () => void) => {
     const handler = () => callback();
     ipcRenderer.on('insert-link', handler);

@@ -537,6 +537,13 @@ function buildMenu(): void {
             if (win) win.webContents.send('insert-link');
           },
         },
+        { type: 'separator' },
+        {
+          label: 'Clean Up Formatting',
+          click: (_item, win) => {
+            if (win instanceof BrowserWindow) win.webContents.send('clean-up-formatting');
+          },
+        },
       ],
     },
     {
