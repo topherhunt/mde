@@ -6,7 +6,7 @@ import {
   type IRunOptions, type IParagraphOptions, type ILevelsOptions,
 } from 'docx';
 import { buildExtensions } from '../components/Editor';
-import { markdownToHtml, headingAnchors, normalizeAnchor } from './markdown';
+import { documentToHtml, headingAnchors, normalizeAnchor } from './markdown';
 import { PALETTE, PaletteColor } from './colorMarks';
 import { resolveImageSrc, displaySrc } from './imageNode';
 
@@ -63,7 +63,13 @@ let parserEditor: Editor | null = null;
 // Parses markdown exactly as opening the file would, without mounting an editor.
 export function markdownToDoc(markdown: string): PMNode {
   parserEditor ??= new Editor({ extensions: buildExtensions() });
-  return createNodeFromContent(markdownToHtml(parserEditor, markdown), parserEditor.schema, { slice: false }) as PMNode;
+  return createNodeFromContent(documentToHtml(parserEditor, markdown.replace(/\r\n?/g, '\n')), parserEditor.schema, { slice: false }) as PMNode;
+}
+
+// The document an export prints: frontmatter is metadata, not body.
+export function exportableDoc(doc: PMNode): PMNode {
+  const first = doc.firstChild;
+  return first && first.attrs.frontmatter ? doc.copy(doc.content.cut(first.nodeSize)) : doc;
 }
 
 // --- PDF: a standalone HTML page, printed by the main process ---

@@ -18,7 +18,7 @@ import ImagePreview from './ImagePreview';
 import PlainTextEditor, { PlainTextHandle } from './PlainTextEditor';
 import { fileKind } from '../utils/fileKinds';
 import { DeleteConfirmDialog, ExportConflictDialog, copyFilePath, relativeToProject } from './FileContextMenu';
-import { markdownToDoc, docToPdfHtml, docToDocx, ExportFormat } from '../utils/exportDocument';
+import { markdownToDoc, exportableDoc, docToPdfHtml, docToDocx, ExportFormat } from '../utils/exportDocument';
 import { Editor as TipTapEditor } from '@tiptap/react';
 import { FileEntry } from '../types';
 import { basename, dirname, joinPath, resolvePath } from '../utils/paths';
@@ -195,8 +195,8 @@ function markdownBuffer(editor: TipTapEditor): DocBuffer {
       // Fold state is carried across by line number, not position.
       const savedFoldLines = foldPosToLineNumbers(editor, getFoldedPositions(editor));
       const content = await window.mde.readFile(filePath);
-      const { Markdown } = await import('../utils/markdown');
-      Markdown.deserializeInto(editor, content);
+      const { loadMarkdown } = await import('../utils/markdown');
+      loadMarkdown(editor, content);
       if (savedFoldLines.length) {
         applyFoldPositions(editor, lineNumbersToFoldPositions(editor.state.doc, content, savedFoldLines));
       }
@@ -330,7 +330,7 @@ export default function App() {
     try {
       const openTab = tabsRef.current.find(t => t.filePath === sourcePath);
       const openEditor = openTab && editorsRef.current.get(openTab.id);
-      const doc = openEditor ? openEditor.state.doc : markdownToDoc(await window.mde.readFile(sourcePath));
+      const doc = exportableDoc(openEditor ? openEditor.state.doc : markdownToDoc(await window.mde.readFile(sourcePath)));
       // Relative image paths resolve against the source's folder, as they do in the editor.
       const payload = format === 'pdf'
         ? await docToPdfHtml(doc, basename(sourcePath).replace(/\.[^.]+$/, ''), dirname(sourcePath))

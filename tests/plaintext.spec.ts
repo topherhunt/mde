@@ -173,7 +173,7 @@ test('a non-UTF-8 file is refused with a toast; a plain-text file opens without 
   expect(fs.readFileSync(script, 'utf-8')).toBe('theirs\n');
 });
 
-test('in the file explorer each file kind gets its own icon, only allowlisted dotfiles are listed with hidden files shown, and a plain-text file opens on click and offers no export', async () => {
+test('in the file explorer each file kind gets its own icon, openable non-Markdown files share one name color distinct from Markdown and unopenable files with a blue code icon and a gray-red document/image icon, only allowlisted dotfiles are listed with hidden files shown, and a plain-text file opens on click and offers no export', async () => {
   ({ app, page } = await launchApp());
   await showHiddenFiles();
   const dir = makeTmpDir();
@@ -196,6 +196,22 @@ test('in the file explorer each file kind gets its own icon, only allowlisted do
   await expect(row('photo.png')).not.toHaveClass(/tree-file-disabled/);
   await expect(row('archive.zip').locator('.qa-tree-file-icon')).not.toHaveClass(/bi-/);
   await expect(row('archive.zip')).toHaveClass(/tree-file-disabled/);
+
+  const look = (name: string, part: '.tree-name' | '.qa-tree-file-icon') =>
+    row(name).locator(part).evaluate(el => { const s = getComputedStyle(el); return `${s.color} ${s.opacity}`; });
+  const name = Object.fromEntries(await Promise.all(['notes.md', 'data.json', 'report.pdf', 'letter.docx', 'photo.png', 'archive.zip'].map(async n => [n, await look(n, '.tree-name')])));
+  expect(name['report.pdf']).toBe(name['data.json']);
+  expect(name['letter.docx']).toBe(name['data.json']);
+  expect(name['photo.png']).toBe(name['data.json']);
+  expect(name['data.json']).not.toBe(name['notes.md']);
+  expect(name['data.json']).not.toBe(name['archive.zip']);
+  const icon = Object.fromEntries(await Promise.all(['notes.md', 'data.json', 'report.pdf', 'letter.docx', 'photo.png'].map(async n => [n, await look(n, '.qa-tree-file-icon')])));
+  expect(icon['data.json']).not.toBe(icon['notes.md']);
+  expect(icon['letter.docx']).toBe(icon['report.pdf']);
+  expect(icon['photo.png']).toBe(icon['report.pdf']);
+  expect(icon['report.pdf']).not.toBe(icon['data.json']);
+  expect(icon['report.pdf']).not.toBe(icon['notes.md']);
+
   await expect(row('.hidden')).toHaveCount(0);
   await expect(row('.eslintrc')).toHaveCount(0);
 

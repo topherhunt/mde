@@ -28,7 +28,7 @@ Break these and something silently corrupts, clobbers, or infinite-loops.
 - **Read** `diskHash` **from** `diskHashRef`**, and** `state.tabs` **from** `tabsRef` -- never from `activeTab` inside a timer closure. A stale closure caused self-conflicts. -> notes: Saving and conflict detection
 - **Watch the containing directory, not the file.** `fs.watch` on a single file follows the inode, so an atomic save (write temp + rename) silently kills the watcher. -> notes: File watching
 - `extensions` **and** `editorProps` **passed to** `useEditor` **MUST be** `useMemo`**'d with** `[]` **deps** -- never inline literals, or you get an infinite transaction loop ending in React error #185. Anything those closures reference must be module-level or a ref. -> notes: Editor wiring
-- **Never use** `editor.commands.setContent()` **for loading a document.** Use a manual ProseMirror transaction with `addToHistory: false` (initial load) or `createNodeFromContent` + manual transaction (`deserializeInto`, for reloads). -> notes: Editor wiring
+- **Never use** `editor.commands.setContent()` **for loading a document.** Load and reload both go through `loadMarkdown` (`utils/markdown.ts`), a manual transaction with `addToHistory: false`; it also records the source the save preserves. -> notes: Editor wiring
 - `{LIST_SEPARATOR}` **must never reach the document or disk.** Two guards in `utils/markdown.ts`; `markdownToHtml()` is the single markdown -> editor-HTML entry point and must stay that way. -> notes: Lists and tasks
 - **Fold state lives on the node as a** `folded` **attribute, never as positions in plugin state.** Position sets do not survive edits. -> notes: Folding
 - **Folding must never mark a buffer dirty or clean.** The clean snapshot is `docSignature(doc)` (drops `folded` keys), and `onTransaction`'s re-baseline skips `FOLD_CHANGE`. -> notes: Folding
@@ -38,6 +38,7 @@ Break these and something silently corrupts, clobbers, or infinite-loops.
 - **Never remove** `forge.config.ts`**'s** `postPackage` **ad-hoc re-sign hook.** Forge leaves the macOS bundle with a signature that no longer matches it, and a BROKEN signature means "damaged, move to Trash" with no Open Anyway button -- strictly worse than no signature. The hook's `codesign --verify` gate must stay too, or the breakage is invisible until a user hits it. -> notes: Packaging and webpack
 - **No** `codesign --deep` **after** `buildQuickLookExtension` **in** `postPackage`. It re-signs the appexes without their sandbox entitlement, macOS then silently never loads it, and `codesign --verify --deep --strict` STILL PASSES -- only `verifyQuickLookExtension` and `tests/packaged.spec.ts` notice. -> notes: Quick Look preview
 - **An image saves its captured source text, never a rebuild from** `src`**/**`alt`**.** markdown-it percent-encodes the path and flattens the alt, so a rebuild rewrites the user's reference on every save. -> notes: Markdown serialization
+- **Saving a Markdown file keeps its own style, and every refinement is verified.** Untouched top-level blocks are written back verbatim; edited ones use the spellings recorded on the node (`md` attr) with minimal escaping. A candidate is kept only if it reparses to the same document; otherwise the save falls back to the plain conservative serialization. Never ship a refinement unverified, and keep `tests/roundtrip.spec.ts` free of fallbacks. -> notes: Markdown serialization
 - **A plain-text file saves back exactly the bytes it loaded, plus the user's edits.** Never normalize line endings, whitespace, or encoding; never open one through `read-file` (lossy on invalid UTF-8) or in the Markdown editor. -> notes: Plain-text files
 - **Find/Replace in all files reads and writes ONLY `markdown` and `plaintext` kinds, through `read-plain-text`, and writes with the hash taken BEFORE the read.** It once force-wrote every matching file through `read-file`, so a PDF or image containing the term was corrupted. -> notes: Find and Replace in all files
 - **Import never mutates the source file.** No renaming, moving, or hiding, and no code path overwrites an already-converted Markdown. -> notes: Import (DOCX / PDF)
@@ -184,7 +185,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-175 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+178 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 
@@ -199,7 +200,7 @@ Currently defined: `.small` (0.875em), `.fw-bold` (600), `.text-muted` (`var(--t
 CSS variables for theming (defined in `:root`, `[data-theme="dark"]`, and `@media (prefers-color-scheme: dark)` blocks in `src/index.css`):
 
 - Layout: `--bg`, `--bg-secondary`, `--bg-tertiary`, `--border`
-- Text: `--text`, `--text-muted`
+- Text: `--text`, `--text-secondary` (openable non-Markdown files in the sidebar), `--text-muted`
 - Accent: `--accent`, `--accent-light`
 - Danger: `--danger`, `--danger-bg`, `--danger-border`, `--danger-text`
 - Info: `--info-text`

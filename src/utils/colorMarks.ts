@@ -196,7 +196,7 @@ export const TextColor = Mark.create({
 // - a `==` run that is not spaced on both sides (a text-node edge counts as unspaced, since
 //   whatever is serialized next to it is unknown here). `a == b` is left alone.
 // - a `{name}` at the very start of a text node, which could land right after a `==` opener.
-// `[`/`]` need nothing here: prosemirror-markdown's esc() already escapes both.
+// `[x]{red}` needs nothing here: esc() escapes every bracket, and minimalEscape a `]` before `{`.
 export function escapeColorSyntax(out: string): string {
   return out
     .replace(/={2,}/g, (run, i: number, s: string) =>

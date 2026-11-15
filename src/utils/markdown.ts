@@ -1,5 +1,7 @@
 import { Editor, createNodeFromContent } from '@tiptap/react';
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { Blocks, assemble, canonicalize, splitBlocks, splitFrontmatter } from './preserveSource';
+import { serializeMarkdown } from './sourceSyntax';
 
 const SEPARATOR = '{LIST_SEPARATOR}';
 
@@ -146,20 +148,94 @@ export function markdownToHtml(editor: Editor, md: string): string {
   return html;
 }
 
-export const Markdown = {
-  serialize(editor: Editor): string {
-    // @ts-expect-error tiptap-markdown adds storage.markdown at runtime
-    let md = editor.storage.markdown.getMarkdown() as string;
-    // Collapse triple+ newlines to double (adjacent lists + empty paragraph)
-    md = md.replace(/\n{3,}/g, '\n\n');
-    return md.endsWith('\n') ? md : md + '\n';
-  },
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-  deserializeInto(editor: Editor, markdown: string): void {
-    const doc = createNodeFromContent(markdownToHtml(editor, markdown), editor.schema, { slice: false });
-    const { tr } = editor.state;
-    tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
-    tr.setMeta('addToHistory', false);
-    editor.view.dispatch(tr);
+// A whole file -> editor HTML: `markdownToHtml`, plus YAML frontmatter as a code block that
+// remembers it was frontmatter.
+export function documentToHtml(editor: Editor, md: string): string {
+  const fm = splitFrontmatter(md);
+  if (!fm) return markdownToHtml(editor, md);
+  return `<pre data-frontmatter="${fm.close}"><code class="language-yaml">${escapeHtml(fm.body)}</code></pre>${markdownToHtml(editor, md.slice(fm.end))}`;
+}
+
+// What a save needs to know about the file as it was loaded.
+interface LoadedSource {
+  raw: string;
+  normalized: string; // `raw` with LF line endings
+  crlf: boolean;
+  source: Blocks; // the file's blocks; empty when they didn't line up 1:1 with `base`
+  base: string[]; // the conservative serialization's blocks right after load
+  baseText: string;
+}
+
+const loaded = new WeakMap<Editor, LoadedSource>();
+
+// THE way a file's text becomes the editor's document (first load and reload alike): a manual
+// transaction kept out of undo history, never `setContent`.
+export function loadMarkdown(editor: Editor, raw: string): void {
+  const normalized = raw.replace(/\r\n?/g, '\n');
+  const crlf = (raw.match(/\r\n/g) || []).length * 2 > (normalized.match(/\n/g) || []).length;
+  const doc = createNodeFromContent(documentToHtml(editor, normalized), editor.schema, { slice: false });
+  const { tr } = editor.state;
+  tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
+  tr.setMeta('addToHistory', false);
+  editor.view.dispatch(tr);
+
+  const baseText = canonicalize(serializeMarkdown(editor, editor.state.doc, false));
+  const base = splitBlocks(baseText).blocks;
+  let source = splitBlocks(normalized);
+  if (source.blocks.length !== base.length) {
+    console.error(`MDE: the file has ${source.blocks.length} top-level blocks but its serialization has ${base.length}; saves will rewrite every block.`);
+    source = { blocks: [], gaps: [source.gaps[source.gaps.length - 1]] };
+  }
+  loaded.set(editor, { raw, normalized, crlf, source, base: source.blocks.length ? base : [], baseText });
+}
+
+// A document's identity for save verification: its JSON minus the attributes that only
+// record spelling or view state.
+function docKey(node: PMNode): string {
+  return JSON.stringify(node.toJSON(), (key, value) => (key === 'folded' || key === 'md' ? undefined : value));
+}
+
+function reparseKey(editor: Editor, md: string): string {
+  return docKey(createNodeFromContent(documentToHtml(editor, md), editor.schema, { slice: false }) as PMNode);
+}
+
+export const Markdown = {
+  // The file to write. Untouched blocks keep their source text; edited ones are written in the
+  // file's own syntax with minimal escaping. Either refinement is kept only if the result
+  // reparses to the same document as the plain conservative serialization, which is the
+  // fallback. -> notes: Markdown serialization
+  serialize(editor: Editor): string {
+    const src = loaded.get(editor);
+    if (!src) throw new Error('MDE: saving an editor whose document was never loaded through loadMarkdown');
+    const conservative = canonicalize(serializeMarkdown(editor, editor.state.doc, false));
+    if (conservative === src.baseText) return src.raw;
+
+    const current = splitBlocks(conservative);
+    const preferred = splitBlocks(canonicalize(serializeMarkdown(editor, editor.state.doc, true)));
+    const candidates: [string, string][] = [];
+    if (preferred.blocks.length === current.blocks.length) {
+      candidates.push(['style-preserving', assemble(src.source, src.base, current, preferred.blocks)]);
+    } else {
+      console.error(`MDE: the style-preserving serialization has ${preferred.blocks.length} blocks, the conservative one ${current.blocks.length}.`);
+    }
+    candidates.push(['block-preserving', assemble(src.source, src.base, current, current.blocks)]);
+
+    let output = conservative;
+    // A candidate passes if it reloads as the document on screen, or failing that as the
+    // conservative save would (which drops what no save keeps, e.g. a trailing empty
+    // paragraph, but is itself not always faithful, e.g. it splits adjacent lists with a
+    // blank line that reloads as an empty paragraph).
+    const expected = [docKey(editor.state.doc), reparseKey(editor, conservative)];
+    for (const [name, candidate] of candidates) {
+      if (expected.indexOf(reparseKey(editor, candidate)) >= 0) {
+        output = candidate;
+        break;
+      }
+      console.error(`MDE: the ${name} save would not reload as the same document; falling back.`);
+    }
+    if (output === src.normalized) return src.raw;
+    return src.crlf ? output.replace(/\n/g, '\r\n') : output;
   },
 };

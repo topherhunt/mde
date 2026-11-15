@@ -789,7 +789,6 @@ function FileNode({ entry, onOpenFile, active, selected, onContextMenu, isRenami
   onDropOnFolder: (targetDir: string) => void;
 }) {
   const kind = fileKind(entry.name);
-  const importable = kind === 'importable';
   const clickable = kind !== 'other';
   const icon = fileIcon(entry.name);
 
@@ -820,7 +819,7 @@ function FileNode({ entry, onOpenFile, active, selected, onContextMenu, isRenami
 
   return (
     <div
-      className={`tree-item tree-file qa-tree-file-${kind} ${clickable ? '' : 'tree-file-disabled'} ${importable ? 'tree-file-importable' : ''} ${kind === 'plaintext' ? 'tree-file-plaintext' : ''} ${active ? 'tree-file-active' : ''} ${selected ? 'tree-item-selected' : ''}`}
+      className={`tree-item tree-file qa-tree-file-${kind} tree-file-${kind} ${clickable ? '' : 'tree-file-disabled'} ${active ? 'tree-file-active' : ''} ${selected ? 'tree-item-selected' : ''}`}
       onClick={handleClick}
       onDoubleClick={clickable ? () => onOpenFile(entry.path, false) : undefined}
       onContextMenu={(e) => onContextMenu(e, entry)}

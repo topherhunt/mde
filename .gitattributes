@@ -1,0 +1,2 @@
+# The round-trip corpus is byte-exact on purpose: CRLF and missing final newlines are test cases.
+tests/fixtures/roundtrip/** -text

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback, useLayoutEffect, useMemo } from 'react';
-import { useEditor, EditorContent, Editor as TipTapEditor, createNodeFromContent } from '@tiptap/react';
+import { useEditor, EditorContent, Editor as TipTapEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Code from '@tiptap/extension-code';
 import Link from '@tiptap/extension-link';
@@ -15,7 +15,8 @@ import { TextSelection, NodeSelection, Plugin, PluginKey } from '@tiptap/pm/stat
 import { Decoration, DecorationSet, EditorProps as PMEditorProps } from '@tiptap/pm/view';
 import { Fragment, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Tab } from '../types';
-import { findHeadingByAnchor, markdownToHtml } from '../utils/markdown';
+import { findHeadingByAnchor, loadMarkdown, markdownToHtml } from '../utils/markdown';
+import { SourceSyntax } from '../utils/sourceSyntax';
 import { ImageNode } from '../utils/imageNode';
 import { dirname } from '../utils/paths';
 import { ColorHighlight, TextColor, escapeColorSyntax } from '../utils/colorMarks';
@@ -62,6 +63,7 @@ const TextNode = Text.extend({
 });
 
 const cellSpans = (cell: any) => cell.attrs.colspan > 1 || cell.attrs.rowspan > 1;
+const ALIGN_DELIMS: Record<string, string> = { left: ':---', center: ':---:', right: '---:' };
 
 // tiptap-markdown's table serializer, except that a cell holding an image is written even when
 // its text is blank. The stock one skips every blank-text cell, so an image-only cell lost its
@@ -99,7 +101,9 @@ const MarkdownTable = Table.extend({
             state.write(' |');
             state.ensureNewLine();
             if (i === 0) {
-              state.write(`| ${Array.from({ length: row.childCount }, () => '---').join(' | ')} |`);
+              const delims: string[] = [];
+              row.forEach((cell: any) => delims.push(cell.attrs.align ? ALIGN_DELIMS[cell.attrs.align] : '---'));
+              state.write(`| ${delims.join(' | ')} |`);
               state.ensureNewLine();
             }
           });
@@ -688,6 +692,7 @@ const BacktickWrap = Extension.create({
 // The document must never begin with a code block: with no block above it there's
 // nowhere to place the cursor to add content before it. Whenever the first child is
 // a code block, prepend an empty paragraph. (The end already gets a trailing block.)
+// Frontmatter is exempt: it must stay first to be written back as frontmatter.
 const LeadingParagraph = Extension.create({
   name: 'leadingParagraph',
   addProseMirrorPlugins() {
@@ -697,7 +702,7 @@ const LeadingParagraph = Extension.create({
         appendTransaction(transactions, _oldState, newState) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
           const first = newState.doc.firstChild;
-          if (!first || first.type.name !== 'codeBlock') return null;
+          if (!first || first.type.name !== 'codeBlock' || first.attrs.frontmatter) return null;
           const paragraph = newState.schema.nodes.paragraph;
           if (!paragraph) return null;
           return newState.tr.insert(0, paragraph.create()).setMeta('addToHistory', false);
@@ -1081,7 +1086,9 @@ const JoinAdjacentLists = Extension.create({
             if (node.type.name === 'bulletList' || node.type.name === 'orderedList') {
               const end = pos + node.nodeSize;
               const $end = newState.doc.resolve(end);
-              if ($end.nodeAfter && $end.nodeAfter.type === node.type) {
+              const after = $end.nodeAfter;
+              // Lists the file wrote with different markers are separate lists in Markdown.
+              if (after && after.type === node.type && (!node.attrs.md || !after.attrs.md || node.attrs.md === after.attrs.md)) {
                 joinPoints.push(end);
               }
             }
@@ -1706,6 +1713,7 @@ export function buildExtensions() {
       placeholder: 'Start writing...',
     }),
     SmartClipboard,
+    SourceSyntax,
     MarkdownExt.configure({
       html: false,
       breaks: true,
@@ -1945,12 +1953,7 @@ export default function Editor({
     if (!editor || loadedRef.current) return;
 
     if (tab.initialContent) {
-      const html = markdownToHtml(editor, tab.initialContent);
-      const doc = createNodeFromContent(html, editor.schema, { slice: false });
-      const { tr } = editor.state;
-      tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
-      tr.setMeta('addToHistory', false);
-      editor.view.dispatch(tr);
+      loadMarkdown(editor, tab.initialContent);
       editor.commands.setTextSelection(0);
       cleanDocRef.current = docSignature(editor.state.doc);
       loadedRef.current = true;
@@ -1960,12 +1963,7 @@ export default function Editor({
     if (!tab.filePath) return;
 
     window.mde.readFile(tab.filePath).then(async content => {
-      const html = markdownToHtml(editor, content);
-      const doc = createNodeFromContent(html, editor.schema, { slice: false });
-      const { tr } = editor.state;
-      tr.replaceWith(0, tr.doc.content.size, (doc as any).content);
-      tr.setMeta('addToHistory', false);
-      editor.view.dispatch(tr);
+      loadMarkdown(editor, content);
       editor.commands.setTextSelection(0);
       cleanDocRef.current = docSignature(editor.state.doc);
       loadedRef.current = true;
