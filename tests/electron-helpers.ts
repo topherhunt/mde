@@ -46,10 +46,12 @@ export async function launchApp(
     args: [mainPath, '--test-headless', `--test-user-data=${testUserDataDir()}`, ...extraArgs],
   });
 
-  // Never let a test open the user's browser. URLs are recorded for tests to assert on instead.
+  // Never let a test open the user's browser or another app. URLs and paths are recorded for tests to assert on instead.
   await app.evaluate(({ shell }) => {
     const opened: string[] = (globalThis as any).__openedExternal = [];
     shell.openExternal = async (url: string) => { opened.push(url); };
+    const openedPaths: string[] = (globalThis as any).__openedPaths = [];
+    shell.openPath = async (p: string) => { openedPaths.push(p); return ''; };
   });
 
   const page = await app.firstWindow();

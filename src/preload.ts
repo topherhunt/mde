@@ -141,6 +141,7 @@ const api = {
     ipcRenderer.invoke('open-folder-in-new-window', folderPath),
 
   openExternal: (url: string): void => ipcRenderer.send('open-external', url),
+  openPath: (filePath: string): Promise<string> => ipcRenderer.invoke('open-path', filePath),
 
   getTheme: (): Promise<string> => ipcRenderer.invoke('get-theme'),
   setTheme: (theme: string): Promise<void> => ipcRenderer.invoke('set-theme', theme),

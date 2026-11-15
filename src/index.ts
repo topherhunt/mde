@@ -1610,6 +1610,18 @@ ipcMain.on('open-external', (_event, url: string) => {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
 });
 
+// Opens a linked local file in the system's default app. `open` RUNS an executable, a .command
+// or a .terminal file, so a link in an untrusted document must never reach one. Resolves to ''
+// on success, otherwise the reason to show.
+const LAUNCHING_EXTENSIONS = new Set(['.command', '.tool', '.terminal', '.jar', '.pkg', '.mpkg']);
+ipcMain.handle('open-path', async (_event, filePath: string) => {
+  const stats = await fs.promises.stat(filePath);
+  if (!stats.isFile() || stats.mode & 0o111 || LAUNCHING_EXTENSIONS.has(path.extname(filePath).toLowerCase())) {
+    return `MDE won't open ${path.basename(filePath)}: it could run a program.`;
+  }
+  return shell.openPath(filePath);
+});
+
 ipcMain.handle('get-theme', () => {
   return loadState().theme || 'system';
 });

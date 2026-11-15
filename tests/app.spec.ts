@@ -381,6 +381,40 @@ test.describe('Following links', () => {
     expect(fs.existsSync(path.join(tmpDir, 'new-note.md'))).toBe(true);
   });
 
+  test('Cmd+click on a web page or a file MDE has no view for opens it in the default app, but never one that could run a program', async () => {
+    ({ app, page } = await launchApp());
+
+    const tmpDir = makeTmpDir();
+    fs.writeFileSync(path.join(tmpDir, 'index.md'), '[page](page.html) [sheet](data.xlsx) [cmd](run.command) [exe](tool) [gone](gone.htm)\n');
+    fs.writeFileSync(path.join(tmpDir, 'page.html'), '<h1>Hi</h1>\n');
+    fs.writeFileSync(path.join(tmpDir, 'data.xlsx'), 'not really a spreadsheet');
+    fs.writeFileSync(path.join(tmpDir, 'run.command'), 'echo hi\n');
+    fs.writeFileSync(path.join(tmpDir, 'tool'), 'echo hi\n');
+    fs.chmodSync(path.join(tmpDir, 'tool'), 0o755);
+
+    await openFile(path.join(tmpDir, 'index.md'));
+    const editor = page.locator('.tiptap:visible');
+    await expect(editor).toBeVisible({ timeout: 5000 });
+    const openedPaths = () => app.evaluate(() => (globalThis as any).__openedPaths);
+
+    await editor.locator('a[href="page.html"]').click({ modifiers: [MOD] });
+    await editor.locator('a[href="data.xlsx"]').click({ modifiers: [MOD] });
+    await expect.poll(openedPaths).toEqual([path.join(tmpDir, 'page.html'), path.join(tmpDir, 'data.xlsx')]);
+
+    await editor.locator('a[href="run.command"]').click({ modifiers: [MOD] });
+    await expect(page.locator('.toast', { hasText: 'run.command' })).toContainText('could run a program');
+    await editor.locator('a[href="tool"]').click({ modifiers: [MOD] });
+    await expect(page.locator('.toast', { hasText: 'tool:' })).toContainText('could run a program');
+
+    // A missing target that would open externally is reported, not offered for creation.
+    await editor.locator('a[href="gone.htm"]').click({ modifiers: [MOD] });
+    await expect(page.locator('.toast', { hasText: 'gone.htm' })).toBeVisible();
+    await expect(page.locator('.modal-dialog')).toHaveCount(0);
+
+    expect(await openedPaths()).toHaveLength(2);
+    await expect(page.locator('.tab')).toHaveCount(1);
+  });
+
   // Distance from the scroller's top edge to the heading's top edge, in px.
   async function headingOffset(heading: string): Promise<number> {
     return page.evaluate((text) => {

@@ -428,7 +428,8 @@ export default function App() {
 
   // Cmd/Ctrl+click on a link in the editor. External URLs open in the browser;
   // relative paths resolve against the source file's folder (or the project root
-  // for unsaved buffers) and open in a tab. A missing target prompts to create it.
+  // for unsaved buffers) and open in a tab. A web page, or a file MDE has no view
+  // for, opens in the system's default app. A missing target prompts to create it.
   const handleLinkClick = useCallback(async (href: string, sourceFilePath: string | null) => {
     if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
       window.mde.openExternal(href);
@@ -450,11 +451,17 @@ export default function App() {
       return;
     }
     const resolved = resolvePath(baseDir, filePart);
+    const opensExternally = fileKind(resolved) === 'other' || /\.html?$/i.test(resolved);
     const stats = await window.mde.getFileStats(resolved);
     if (stats?.isDirectory) {
       showToast('That link points to a folder, not a file.', 'danger');
+    } else if (stats && opensExternally) {
+      const error = await window.mde.openPath(resolved);
+      if (error) showToast(error, 'danger');
     } else if (stats) {
       openFile(resolved);
+    } else if (opensExternally) {
+      showToast(`${basename(resolved)} doesn't exist.`, 'danger');
     } else {
       setLinkCreateTarget(resolved);
     }
