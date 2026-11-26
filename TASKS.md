@@ -4,7 +4,7 @@
 
 ---
 
-- 
+- Bug: If you have a bullet list and you click and drag to highlight a bunch of the items in it and select them, and then you click in the toolbar on the tasks button, it only converts the first item in the list to a task, whereas if you press Command Enter, all of the items are converted to tasks. So the hotkey works properly, but the toolbar button doesn't. I don't know why that would happen.
 
 ### Wishlist / maybe
 
