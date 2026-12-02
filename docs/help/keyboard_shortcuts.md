@@ -43,7 +43,7 @@
 | Cmd + Alt + Down | Move Block Down |
 | Cmd + . | Toggle Fold (list item with children, or heading section) |
 | Cmd + Left / Right | To start/end of wrapped line, then of the paragraph or list item |
-| Cmd + Click | Follow a link (open a relative file in a new tab, a URL in the browser, or scroll to a `#heading` in this document) |
+| Cmd + Click | Follow a link (open a relative file in a new tab, a URL in the browser, or scroll to a `#heading` in this document). A plain click on the address in the pop-up below a link does the same. |
 | Tab | Indent List Item |
 | Shift + Tab | Outdent List Item |
 

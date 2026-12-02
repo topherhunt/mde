@@ -489,6 +489,40 @@ test.describe('Following links', () => {
     await expect(inner).toBeVisible();
     await expect.poll(() => headingOffset('Inner'), { timeout: 3000 }).toBeLessThan(40);
   });
+
+  test('a plain click on the link preview URL follows web, anchor and relative links', async () => {
+    ({ app, page } = await launchApp());
+
+    const tmpDir = makeTmpDir();
+    fs.writeFileSync(
+      path.join(tmpDir, 'index.md'),
+      `[the site](https://example.com) and [later](#later) and [the target](target.md)\n\n${filler}\n\n## Later\n\n${filler}\n`,
+    );
+    fs.writeFileSync(path.join(tmpDir, 'target.md'), '# Target\n\nHello from the target.\n');
+
+    await openFile(path.join(tmpDir, 'index.md'));
+
+    const editor = page.locator('.tiptap');
+    await expect(editor).toBeVisible({ timeout: 5000 });
+    const previewUrl = page.locator('.qa-link-preview-url');
+
+    await editor.locator('a[href="https://example.com"]').click();
+    await expect(previewUrl).toHaveText('https://example.com');
+    await previewUrl.click();
+    await expect.poll(() => app.evaluate(() => (globalThis as any).__openedExternal)).toEqual(['https://example.com']);
+
+    await editor.locator('a[href="#later"]').click();
+    await expect(previewUrl).toHaveText('#later');
+    await previewUrl.click();
+    await expect.poll(() => headingOffset('Later'), { timeout: 3000 }).toBeLessThan(40);
+
+    await editor.locator('a[href="target.md"]').click();
+    await expect(previewUrl).toHaveText('target.md');
+    await expect(page.locator('.tab')).toHaveCount(1);
+    await previewUrl.click();
+    await expect(page.locator('.tab')).toHaveCount(2);
+    await expect(page.locator('.tiptap:visible')).toContainText('Hello from the target');
+  });
 });
 
 // ---------------------------------------------------------------------------

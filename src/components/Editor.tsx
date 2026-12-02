@@ -12,7 +12,7 @@ import { Markdown as MarkdownExt } from 'tiptap-markdown';
 import Text from '@tiptap/extension-text';
 import { Extension, InputRule, mergeAttributes } from '@tiptap/core';
 import { TextSelection, NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
-import { Decoration, DecorationSet, EditorProps as PMEditorProps } from '@tiptap/pm/view';
+import { Decoration, DecorationSet, EditorProps as PMEditorProps, EditorView } from '@tiptap/pm/view';
 import { Fragment, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Tab } from '../types';
 import { CLEAN_UP_EVENT, cleanUpFormatting, findHeadingByAnchor, loadMarkdown, markdownToHtml } from '../utils/markdown';
@@ -1725,6 +1725,21 @@ export function buildExtensions() {
   ];
 }
 
+// Shared by Cmd+click in the text and a plain click on the link preview's URL. A `#anchor`
+// matching a heading scrolls there; everything else goes to App's onLinkClick.
+function followLink(view: EditorView, href: string, onLinkClick: (href: string) => void) {
+  const headingPos = href.startsWith('#') ? findHeadingByAnchor(view.state.doc, href.slice(1)) : null;
+  if (headingPos === null) {
+    onLinkClick(href);
+    return;
+  }
+  // Selecting the heading also releases any fold hiding it (see the fold plugin),
+  // which must happen before scrolling: a display:none block has no position.
+  // No tr.scrollIntoView() -- that would jump instantly instead of animating.
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, headingPos + 1)));
+  (view.nodeDOM(headingPos) as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 export default function Editor({
   tab, onReady, onDestroy, onDirtyChange, onLinkClick, onToast,
 }: EditorProps) {
@@ -1833,16 +1848,7 @@ export default function Editor({
         const href = anchor.getAttribute('href');
         if (!href) return false;
         event.preventDefault();
-        const headingPos = href.startsWith('#') ? findHeadingByAnchor(view.state.doc, href.slice(1)) : null;
-        if (headingPos !== null) {
-          // Selecting the heading also releases any fold hiding it (see the fold plugin),
-          // which must happen before scrolling: a display:none block has no position.
-          // No tr.scrollIntoView() -- that would jump instantly instead of animating.
-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, headingPos + 1)));
-          (view.nodeDOM(headingPos) as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'start' });
-          return true;
-        }
-        onLinkClickRef.current(href);
+        followLink(view, href, onLinkClickRef.current);
         return true;
       },
       handleTripleClickOn(view, pos, node, nodePos) {
@@ -2055,7 +2061,7 @@ export default function Editor({
   return (
     <div className="editor-wrapper">
       <EditorContent editor={editor} className={`editor-content ${tab.readOnly ? 'editor-readonly' : ''}`} />
-      {!tab.readOnly && <LinkPreview editor={editor} />}
+      {!tab.readOnly && <LinkPreview editor={editor} onFollow={(href) => followLink(editor.view, href, onLinkClick)} />}
       {!tab.readOnly && <TableMenu editor={editor} />}
       <ImageContextMenu editor={editor} />
       <TextContextMenu editor={editor} copyAsMarkdown={copySelectionAsMarkdown} />
@@ -2065,7 +2071,7 @@ export default function Editor({
   );
 }
 
-function LinkPreview({ editor }: { editor: TipTapEditor }) {
+function LinkPreview({ editor, onFollow }: { editor: TipTapEditor; onFollow: (href: string) => void }) {
   const [link, setLink] = useState<{ url: string; top: number; left: number } | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
 
@@ -2130,10 +2136,11 @@ function LinkPreview({ editor }: { editor: TipTapEditor }) {
   return (
     <div ref={previewRef} className="link-preview" style={{ top: link.top, left: link.left }}>
       <a
+        className="qa-link-preview-url"
         href={link.url}
         onClick={(e) => {
           e.preventDefault();
-          window.mde.openExternal(link.url);
+          onFollow(link.url);
         }}
       >
         {link.url}
