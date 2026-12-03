@@ -460,7 +460,8 @@ export default function App() {
       const error = await window.mde.openPath(resolved);
       if (error) showToast(error, 'danger');
     } else if (stats) {
-      openFile(resolved);
+      // Tentative, like a sidebar single click: replaces a tentative tab, else opens beside.
+      openFile(resolved, true);
     } else if (opensExternally) {
       showToast(`${basename(resolved)} doesn't exist.`, 'danger');
     } else {

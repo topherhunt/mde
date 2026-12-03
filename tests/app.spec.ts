@@ -345,7 +345,9 @@ test.describe('Following links', () => {
 
     await page.locator('.tab').nth(0).click();
     await page.locator('.tiptap:visible a[href="target.md"]').click({ modifiers: [MOD] });
-    await expect(page.locator('.tab')).toHaveCount(3);
+    // deep.md was opened tentatively, so this replaces it.
+    await expect(page.locator('.tab').nth(1)).toContainText('target.md');
+    await expect(page.locator('.tab')).toHaveCount(2);
     await expect(page.locator('.tiptap:visible')).toContainText('From current folder');
     await expect(page.locator('.tiptap:visible')).not.toContainText('From project root');
   });
@@ -522,6 +524,40 @@ test.describe('Following links', () => {
     await previewUrl.click();
     await expect(page.locator('.tab')).toHaveCount(2);
     await expect(page.locator('.tiptap:visible')).toContainText('Hello from the target');
+  });
+
+  test('a followed link opens tentatively, like a sidebar click: it replaces a tentative source tab and adds a tab beside a fixed one', async () => {
+    ({ app, page } = await launchApp());
+
+    const tmpDir = makeTmpDir();
+    fs.writeFileSync(path.join(tmpDir, 'a.md'), 'Go to [b](b.md).\n');
+    fs.writeFileSync(path.join(tmpDir, 'b.md'), 'Go to [c](c.md).\n');
+    // Longer link text: a click on a one-letter link can land past its end, outside the mark.
+    fs.writeFileSync(path.join(tmpDir, 'c.md'), 'Go to [the last page](d.md).\n');
+    fs.writeFileSync(path.join(tmpDir, 'd.md'), 'The end.\n');
+    await openProject(tmpDir);
+
+    // A single sidebar click opens a.md tentatively; following its link replaces it.
+    await page.locator('.sidebar .tree-name').filter({ hasText: /^a\.md$/ }).click();
+    await expect(page.locator('.tab.active.tentative')).toContainText('a.md');
+    await page.locator('.tiptap:visible a[href="b.md"]').click({ modifiers: [MOD] });
+    await expect(page.locator('.tab')).toHaveCount(1);
+    await expect(page.locator('.tab.active.tentative')).toContainText('b.md');
+
+    // Once the tab is fixed, a followed link opens beside it, tentatively.
+    await page.locator('.tab.active').dblclick();
+    await expect(page.locator('.tab.tentative')).toHaveCount(0);
+    await page.locator('.tiptap:visible a[href="c.md"]').click({ modifiers: [MOD] });
+    await expect(page.locator('.tab')).toHaveCount(2);
+    await expect(page.locator('.tab').nth(0)).toContainText('b.md');
+    await expect(page.locator('.tab.active.tentative')).toContainText('c.md');
+
+    // The link pop-up follows the same rule: tentative c.md is replaced by d.md.
+    await page.locator('.tiptap:visible a[href="d.md"]').click();
+    await page.locator('.qa-link-preview-url').click();
+    await expect(page.locator('.tab')).toHaveCount(2);
+    await expect(page.locator('.tab.active.tentative')).toContainText('d.md');
+    await expect(page.locator('.tiptap:visible')).toContainText('The end.');
   });
 });
 

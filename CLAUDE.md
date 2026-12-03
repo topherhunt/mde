@@ -100,7 +100,7 @@ Short form. Follow the `-> notes:` pointer before changing any of these.
 ### Links
 
 - The Link extension runs with `autolink: false`, `linkOnPaste: false`, `addPasteRules: () => []`, and a custom `isAllowedUri` that is REQUIRED -- TipTap's default validator rejects relative links containing a slash, which silently drops their marks on load. -> notes: Links
-- Cmd/Ctrl+click follows a link; plain click places the cursor. A plain click on the URL in the link pop-up follows it too, through the same `followLink`. Relative paths resolve against the source file's folder (CommonMark / GitHub / VS Code semantics), and a missing target offers to create the file. A link to `.html` or to a file MDE has no view for opens in the default app via `open-path`, which refuses anything `open` would run. A `#anchor` smooth-scrolls to the heading with that GitHub slug, unfolding it if needed. -> notes: Links
+- Cmd/Ctrl+click follows a link; plain click places the cursor. A plain click on the URL in the link pop-up follows it too, through the same `followLink`. A followed file opens tentatively, like a sidebar single click. Relative paths resolve against the source file's folder (CommonMark / GitHub / VS Code semantics), and a missing target offers to create the file. A link to `.html` or to a file MDE has no view for opens in the default app via `open-path`, which refuses anything `open` would run. A `#anchor` smooth-scrolls to the heading with that GitHub slug, unfolding it if needed. -> notes: Links
 
 ### Sidebar
 
@@ -186,7 +186,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-186 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+187 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 
