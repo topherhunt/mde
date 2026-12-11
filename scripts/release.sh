@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bumps the version, then publishes main as a GitHub release. Run with:
-#   bash scripts/release.sh
+#   npm run release
 #
 # Refuses unless you're on main with a clean tree that matches origin/main and
 # package.json's version is the latest published release. It asks for the new

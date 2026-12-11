@@ -11,7 +11,8 @@
   "scripts": {
     "start": "electron-forge start",
     "package": "electron-forge package",
-    "release": "electron-forge make",
+    "make": "electron-forge make",
+    "release": "bash scripts/release.sh",
     "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
     "build": "electron-forge package",

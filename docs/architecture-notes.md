@@ -453,7 +453,7 @@ This is [electron/forge#3757](https://github.com/electron/forge/issues/3757), cl
 
 Ordering works because `postPackage` runs inside the package step, which completes before makers run (`@electron-forge/core/dist/api/make.js` runs the package listr at line 129 and "Making distributables" at 153). Neither maker re-breaks it: MakerDMG hands the `.app` to `electron-installer-dmg` to build a filesystem image, and MakerZIP's `cross-zip` runs `zip -r -y`, where `-y` stores symlinks as symlinks (Electron frameworks are full of them, and a symlink-flattening zip is a classic way to re-corrupt a signature).
 
-The hook is guarded on `platform === 'darwin'`: the release workflow builds Windows through the same `npm run release`, and `codesign` does not exist there. It fires for `package` and `pretest` too, not just `make`, so `npm test` always exercises it.
+The hook is guarded on `platform === 'darwin'`: the release workflow builds Windows through the same `npm run make`, and `codesign` does not exist there. It fires for `package` and `pretest` too, not just `make`, so `npm test` always exercises it.
 
 Verified end state, on the app inside the shipped DMG: `valid on disk`, `satisfies its Designated Requirement`, `Info.plist entries=32`, and `spctl` returns a plain `rejected` (the ordinary unnotarized rejection that still offers Open Anyway) rather than the tampering error.
 

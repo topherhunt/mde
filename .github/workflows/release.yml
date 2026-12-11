@@ -36,7 +36,7 @@ jobs:
 
       - run: npm ci
 
-      - run: npm run release
+      - run: npm run make
 
       - uses: actions/upload-artifact@v5
         with:

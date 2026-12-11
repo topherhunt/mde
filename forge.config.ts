@@ -129,7 +129,7 @@ const config: ForgeConfig = {
     //
     // Runs for `make`, `package`, and `pretest` alike, since postPackage is part of
     // the package step. Guarded on darwin: `codesign` does not exist on the Windows
-    // runner, which builds via the same `npm run release`.
+    // runner, which builds via the same `npm run make`.
     postPackage: async (_forgeConfig, { platform, arch, outputPaths }) => {
       if (platform !== 'darwin') return;
       for (const outputPath of outputPaths) {
