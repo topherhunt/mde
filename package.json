@@ -10,10 +10,8 @@
   },
   "scripts": {
     "start": "electron-forge start",
-    "package": "electron-forge package",
     "make": "electron-forge make",
     "release": "bash scripts/release.sh",
-    "publish": "electron-forge publish",
     "lint": "eslint --ext .ts,.tsx .",
     "build": "electron-forge package",
     "pretest": "electron-forge package",
