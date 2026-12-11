@@ -54,6 +54,17 @@ export async function launchApp(
     shell.openPath = async (p: string) => { openedPaths.push(p); return ''; };
   });
 
+  // A native message box would hang the run. Each one is recorded and answered with __messageBoxResponse; 0 is the "discard" button, so teardown never blocks on a dirty buffer.
+  await app.evaluate(({ dialog }) => {
+    const g = globalThis as any;
+    g.__messageBoxes = [];
+    g.__messageBoxResponse = 0;
+    dialog.showMessageBox = (async (...args: unknown[]) => {
+      g.__messageBoxes.push((args[args.length - 1] as Electron.MessageBoxOptions).message);
+      return { response: g.__messageBoxResponse, checkboxChecked: false };
+    }) as typeof dialog.showMessageBox;
+  });
+
   const page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   await page.waitForSelector('.app', { timeout: 10000 });
@@ -62,17 +73,19 @@ export async function launchApp(
 }
 
 // Clicks an application-menu item by its label path, e.g. ('File', 'Export', 'as .PDF'). The
-// window is passed as Electron's click argument, since a headless window is never focused.
+// window and its webContents are passed as Electron's click arguments, since a headless window is never focused.
+// An "&" in a label marks its Alt-key letter on Windows and is ignored.
 export async function clickMenuItem(app: ElectronApplication, ...labels: string[]): Promise<void> {
   await app.evaluate(({ Menu, BrowserWindow }, labelPath) => {
     let items = Menu.getApplicationMenu()?.items ?? [];
     let item: Electron.MenuItem | undefined;
     for (const label of labelPath) {
-      item = items.find(i => i.label === label);
+      item = items.find(i => i.label.replace('&', '') === label);
       if (!item) throw new Error(`No menu item "${label}" on the path ${labelPath.join(' > ')}`);
       items = item.submenu ? item.submenu.items : [];
     }
-    (item!.click as (event: unknown, win: Electron.BrowserWindow) => void)(undefined, BrowserWindow.getAllWindows()[0]);
+    const win = BrowserWindow.getAllWindows()[0];
+    (item!.click as (event: unknown, win: Electron.BrowserWindow, contents: Electron.WebContents) => void)(undefined, win, win.webContents);
   }, labels);
 }
 

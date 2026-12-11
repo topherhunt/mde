@@ -23,6 +23,9 @@ export interface GuardedWriteResult {
 const api = {
   platform: process.platform,
 
+  setUnsaved: (unsaved: boolean): void =>
+    ipcRenderer.send('set-unsaved', unsaved),
+
   readFile: (filePath: string): Promise<string> =>
     ipcRenderer.invoke('read-file', filePath),
 

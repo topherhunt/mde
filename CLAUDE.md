@@ -26,6 +26,7 @@ Break these and something silently corrupts, clobbers, or infinite-loops.
 - **SINGLE WRITE PATH.** `write-file-if-unchanged` is the ONLY IPC that writes a document to disk. Do NOT add a raw `write-file` handler or `writeFile` bridge method back -- it was deliberately removed so nothing can bypass the hash guard. (`save-image` writes only NEW image files, `flag: 'wx'`, never a document.) -> notes: Saving and conflict detection
 - **On a real conflict, never adopt the on-disk hash.** It belongs to a version the user has not seen; adopting it would let the next Cmd+S clobber it. -> notes: Saving and conflict detection
 - **Read** `diskHash` **from** `diskHashRef`**, and** `state.tabs` **from** `tabsRef` -- never from `activeTab` inside a timer closure. A stale closure caused self-conflicts. -> notes: Saving and conflict detection
+- **Nothing destroys a window's renderer without asking about unsaved changes.** Closing, reloading and quitting all go through `mayDiscard`; never use `role: 'reload'`. -> notes: App launch and window lifecycle
 - **Watch the containing directory, not the file.** `fs.watch` on a single file follows the inode, so an atomic save (write temp + rename) silently kills the watcher. -> notes: File watching
 - `extensions` **and** `editorProps` **passed to** `useEditor` **MUST be** `useMemo`**'d with** `[]` **deps** -- never inline literals, or you get an infinite transaction loop ending in React error #185. Anything those closures reference must be module-level or a ref. -> notes: Editor wiring
 - **Never use** `editor.commands.setContent()` **for loading a document.** Load and reload both go through `loadMarkdown` (`utils/markdown.ts`), a manual transaction with `addToHistory: false`; it also records the source the save preserves. -> notes: Editor wiring
@@ -186,7 +187,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-187 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+198 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 

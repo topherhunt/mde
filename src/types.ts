@@ -204,6 +204,8 @@ export interface VcCheckpointResult {
 
 export interface MdeAPI {
   platform: NodeJS.Platform;
+  // Tells the main process whether this window holds changes that are not on disk.
+  setUnsaved: (unsaved: boolean) => void;
   readFile: (filePath: string) => Promise<string>;
   // Rejects a file that is not exactly UTF-8 text; see 'read-plain-text' in index.ts.
   readPlainText: (filePath: string) => Promise<string>;

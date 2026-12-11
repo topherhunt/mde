@@ -115,6 +115,9 @@ interface WindowState {
   // via the `get-pending-file` IPC on mount, rather than us pushing `open-file`
   // on `did-finish-load` (which races the renderer registering its listener).
   pendingFile: string | null;
+  // Whether any tab holds changes that are not on disk. Pushed by the renderer, so the guards
+  // against discarding them are synchronous and work even if the renderer is wedged.
+  unsaved: boolean;
 }
 
 const windowStates = new Map<BrowserWindow, WindowState>();
@@ -208,19 +211,17 @@ function saveLastProjectRoot(root: string): void {
   saveState({ lastProjectRoot: root });
 }
 
-// Whether the UI is effectively dark, honoring the explicit theme override or the OS setting.
-function effectiveDark(): boolean {
-  const theme = loadState().theme || 'system';
-  if (theme === 'dark') return true;
-  if (theme === 'light') return false;
-  return nativeTheme.shouldUseDarkColors;
-}
-
-// Colors for the native window-control overlay on Windows. Matches --bg-secondary / --text.
-function titleBarOverlayColors() {
-  return effectiveDark()
-    ? { color: '#252526', symbolColor: '#ffffff', height: 38 }
-    : { color: '#f5f5f5', symbolColor: '#1a1a1a', height: 38 };
+// Whether `win`'s unsaved changes may be thrown away: yes if it has none, else the user decides.
+async function mayDiscard(win: BrowserWindow, action: 'Close' | 'Reload' | 'Quit'): Promise<boolean> {
+  if (!windowStates.get(win)?.unsaved) return true;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning',
+    buttons: [`${action} Anyway`, 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    message: `You have unsaved changes. ${action} anyway and lose them?`,
+  });
+  return response === 0;
 }
 
 // On Windows/Linux there's no `open-file` event; a second launch (double-click a file,
@@ -259,11 +260,11 @@ function createWindow(projectRoot: string | null = null, pendingFile: string | n
     minWidth: 600,
     minHeight: 400,
     show: !isTest,
-    // macOS keeps the inset traffic lights; other platforms hide the frame and let the OS
-    // draw min/max/close as an overlay sized to match the custom 38px drag region.
+    // macOS insets the traffic lights into the app's own title strip. Elsewhere the standard frame
+    // stays: hiding the title bar hides the menu bar with it.
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 12, y: 12 } }
-      : { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlayColors() }),
+      : {}),
     webPreferences: {
       preload: MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY,
       contextIsolation: true,
@@ -271,7 +272,8 @@ function createWindow(projectRoot: string | null = null, pendingFile: string | n
     },
   });
 
-  windowStates.set(win, { projectRoot, pendingFile });
+  const windowState: WindowState = { projectRoot, pendingFile, unsaved: false };
+  windowStates.set(win, windowState);
   if (projectRoot) saveLastProjectRoot(projectRoot);
 
   const spellcheckEnabled = loadState().spellcheck !== false;
@@ -291,6 +293,18 @@ function createWindow(projectRoot: string | null = null, pendingFile: string | n
   win.on('resize', saveBounds);
   win.on('move', saveBounds);
 
+  win.on('close', (event) => {
+    if (isQuitting || !windowState.unsaved) return;
+    event.preventDefault();
+    void mayDiscard(win, 'Close').then((ok) => {
+      if (ok && !win.isDestroyed()) win.destroy();
+    });
+  });
+  // Windows shutdown or sign-out, which never reaches 'close'.
+  win.on('query-session-end', (event) => {
+    if (windowState.unsaved) event.preventDefault();
+  });
+
   // webContents is already destroyed by 'closed', so take its id now.
   const webContentsId = win.webContents.id;
   win.on('closed', () => {
@@ -307,7 +321,6 @@ function createWindow(projectRoot: string | null = null, pendingFile: string | n
   win.webContents.on('did-finish-load', () => {
     if (projectRoot) {
       win.webContents.send('open-project', projectRoot);
-      win.setTitle(path.basename(projectRoot));
     }
   });
 
@@ -331,6 +344,7 @@ function showAboutWindow(): void {
     show: false,
     webPreferences: { nodeIntegration: false, contextIsolation: true },
   });
+  if (process.platform !== 'darwin') aboutWindow.removeMenu();
   const version = app.getVersion();
   // Injected at build time by DefinePlugin (webpack.main.config.ts) -- the 7-char git
   // commit the build came from. 'unknown' when built outside a git checkout.
@@ -370,33 +384,38 @@ function showAboutWindow(): void {
 }
 
 function buildMenu(): void {
+  // `--menu-platform=win32` lets tests build the Windows menu on a Mac.
+  const platformArg = process.argv.find(a => a.startsWith('--menu-platform='));
+  const isMac = (platformArg ? platformArg.slice('--menu-platform='.length) : process.platform) === 'darwin';
+  // "&" marks the Alt-key letter of a top-level menu.
+  const menuLabel = (label: string) => isMac ? label : `&${label}`;
+  const separator: Electron.MenuItemConstructorOptions = { type: 'separator' };
+  const about: Electron.MenuItemConstructorOptions = { label: 'About MDE', click: () => showAboutWindow() };
+  const settings: Electron.MenuItemConstructorOptions = {
+    label: 'Settings...',
+    accelerator: 'CmdOrCtrl+,',
+    click: (_item, win) => {
+      if (win instanceof BrowserWindow) win.webContents.send('open-settings');
+    },
+  };
+
   const template: Electron.MenuItemConstructorOptions[] = [
-    {
+    ...(isMac ? [{
       label: app.name,
       submenu: [
-        {
-          label: 'About MDE',
-          click: () => showAboutWindow(),
-        },
-        { type: 'separator' },
-        {
-          label: 'Settings...',
-          accelerator: 'CmdOrCtrl+,',
-          click: () => {
-            const win = BrowserWindow.getFocusedWindow();
-            if (win) win.webContents.send('open-settings');
-          },
-        },
-        { type: 'separator' },
+        about,
+        separator,
+        settings,
+        separator,
         { role: 'hide' },
         { role: 'hideOthers' },
         { role: 'unhide' },
-        { type: 'separator' },
+        separator,
         { role: 'quit' },
       ],
-    },
+    } satisfies Electron.MenuItemConstructorOptions] : []),
     {
-      label: 'File',
+      label: menuLabel('File'),
       submenu: [
         {
           label: 'Quick Open...',
@@ -493,10 +512,11 @@ function buildMenu(): void {
             if (win) win.webContents.send('next-tab');
           },
         },
+        ...(isMac ? [] : [separator, settings, separator, { role: 'quit', label: 'Exit' } satisfies Electron.MenuItemConstructorOptions]),
       ],
     },
     {
-      label: 'Edit',
+      label: menuLabel('Edit'),
       submenu: [
         { role: 'undo' },
         { role: 'redo' },
@@ -547,7 +567,7 @@ function buildMenu(): void {
       ],
     },
     {
-      label: 'View',
+      label: menuLabel('View'),
       submenu: [
         {
           label: 'Toggle Toolbar',
@@ -555,7 +575,13 @@ function buildMenu(): void {
           click: () => setToolbarVisible(loadState().toolbar === false),
         },
         { type: 'separator' },
-        { role: 'reload' },
+        {
+          label: 'Reload',
+          accelerator: 'CmdOrCtrl+R',
+          click: async (_item, win) => {
+            if (win instanceof BrowserWindow && await mayDiscard(win, 'Reload')) win.webContents.reload();
+          },
+        },
         { role: 'toggleDevTools' },
         { type: 'separator' },
         { role: 'zoomIn' },
@@ -564,7 +590,7 @@ function buildMenu(): void {
       ],
     },
     {
-      label: 'Tools',
+      label: menuLabel('Tools'),
       submenu: [
         {
           label: 'Word Count',
@@ -575,11 +601,10 @@ function buildMenu(): void {
         },
       ],
     },
+    // macOS only: elsewhere this role brings a Close item whose Ctrl+W takes over from Close Tab and closes the window.
+    ...(isMac ? [{ role: 'windowMenu' } satisfies Electron.MenuItemConstructorOptions] : []),
     {
-      role: 'windowMenu',
-    },
-    {
-      label: 'Help',
+      label: menuLabel('Help'),
       submenu: [
         {
           label: 'Keyboard Shortcuts',
@@ -588,6 +613,7 @@ function buildMenu(): void {
             if (win) win.webContents.send('show-keyboard-shortcuts');
           },
         },
+        ...(isMac ? [] : [separator, about]),
       ],
     },
   ];
@@ -1604,6 +1630,12 @@ ipcMain.handle('vc-restore-all', async (_event, root: string, sha: string) => {
   }
 });
 
+ipcMain.on('set-unsaved', (event, unsaved: boolean) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const ws = win && windowStates.get(win);
+  if (ws) ws.unsaved = unsaved;
+});
+
 ipcMain.on('close-window', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (win) win.close();
@@ -1633,14 +1665,12 @@ ipcMain.handle('get-theme', () => {
   return loadState().theme || 'system';
 });
 
-ipcMain.handle('set-theme', (_event, theme: string) => {
+ipcMain.handle('set-theme', (_event, theme: 'system' | 'light' | 'dark') => {
   saveState({ theme });
+  nativeTheme.themeSource = theme;
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
       win.webContents.send('theme-changed', theme);
-      if (process.platform === 'win32') {
-        try { win.setTitleBarOverlay(titleBarOverlayColors()); } catch {}
-      }
     }
   }
 });
@@ -1866,19 +1896,9 @@ app.on('open-file', (event, filePath) => {
 app.on('ready', () => {
   if (selfTestStatusDir) return;
   protocol.handle('mde-file', serveLocalFile);
+  // The native UI (dialogs, and Windows' title and menu bars) follows the theme setting, not just the OS.
+  nativeTheme.themeSource = loadState().theme || 'system';
   buildMenu();
-  // Keep the Windows window-control overlay colors in sync when the OS theme changes
-  // (only matters when the app is following the system theme).
-  if (process.platform === 'win32') {
-    nativeTheme.on('updated', () => {
-      if ((loadState().theme || 'system') !== 'system') return;
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) {
-          try { win.setTitleBarOverlay(titleBarOverlayColors()); } catch {}
-        }
-      }
-    });
-  }
   if (launchFileHandled) return;
   // A directory arg opens as a project; a file arg opens in a fresh window.
   const target = findCliPath(process.argv);
@@ -1901,34 +1921,19 @@ app.on('will-quit', () => {
 });
 
 app.on('before-quit', (event) => {
-  if (isQuitting || isTest) return;
+  if (isQuitting) return;
   event.preventDefault();
 
   (async () => {
-    let hasDirty = false;
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed()) continue;
-      try {
-        // Bounded, or a wedged renderer hangs the quit forever. Unknown counts as dirty so the user decides.
-        hasDirty = await Promise.race([
-          win.webContents.executeJavaScript('document.querySelector(".tab-dirty-dot") !== null'),
-          new Promise<boolean>(resolve => setTimeout(() => resolve(true), 2000)),
-        ]);
-        if (hasDirty) {
-          const { response } = await dialog.showMessageBox(win, {
-            type: 'warning',
-            buttons: ['Quit', 'Cancel'],
-            defaultId: 1,
-            message: 'You have unsaved changes. Quit anyway and lose them?',
-          });
-          if (response !== 0) return;
-          break;
-        }
-      } catch {}
-    }
+    const unsaved = BrowserWindow.getAllWindows().find(w => windowStates.get(w)?.unsaved);
+    if (unsaved && !(await mayDiscard(unsaved, 'Quit'))) return;
     // The last chance to capture work: the 10-minute rule can leave that much uncommitted.
-    // Bounded so a slow or wedged repo can never make the app refuse to quit.
-    await Promise.race([flushAll(), new Promise(resolve => setTimeout(resolve, 3000))]);
+    // Bounded so a slow or wedged repo can never make the app refuse to quit. Skipped in tests,
+    // which quit on every teardown.
+    if (!isTest) await Promise.race([flushAll(), new Promise(resolve => setTimeout(resolve, 3000))]);
+    // Quitting again from inside this event's dispatch, microtasks included, closes the windows
+    // but leaves the app running.
+    await new Promise(resolve => setImmediate(resolve));
     isQuitting = true;
     app.quit();
   })();

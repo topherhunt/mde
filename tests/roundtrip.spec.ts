@@ -160,3 +160,37 @@ test('a one-letter edit rewrites only the block it touches, and in the file\'s o
   }
   expect(fallbacks).toEqual([]);
 });
+
+// The limits sit far above a linear-time load or save and far below a quadratic one.
+test('a very large file opens and saves quickly, and an edit still rewrites only its own block', async () => {
+  test.setTimeout(180000);
+  const sections: string[] = [];
+  for (let s = 0; s < 250; s++) {
+    const items = Array.from({ length: 24 }, (_, i) =>
+      `- [0${i}:00](https://example.com/watch/${s}?t=${i}) Konu başlığı ${s}.${i}: **değişken** atama, \`type()\` ve *çoklu* işlemler`);
+    sections.push(`## Ders ${s}\n\n${items.join('\n')}\n`);
+  }
+  const src = `${sections.join('\n---\n\n')}\nson\n`;
+
+  const opening = Date.now();
+  const file = path.join(dir, 'large.md');
+  fs.writeFileSync(file, src);
+  await app.evaluate(({ BrowserWindow }, p) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('open-file', p);
+  }, file);
+  await expect(page.locator('.tiptap:visible > p').last()).toHaveText('son', { timeout: 90000 });
+  const openMs = Date.now() - opening;
+
+  await typeZ(null);
+  const saving = Date.now();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('save-file');
+  });
+  await expect(page.locator('.tab-dirty-dot')).toHaveCount(0, { timeout: 90000 });
+  const saveMs = Date.now() - saving;
+
+  expect(fs.readFileSync(file, 'utf-8') === src.replace(/son\n$/, 'sonZ\n'), 'only the edited block changed').toBe(true);
+  expect.soft(openMs, 'time to open').toBeLessThan(4000);
+  expect.soft(saveMs, 'time to save').toBeLessThan(4000);
+  expect(fallbacks).toEqual([]);
+});

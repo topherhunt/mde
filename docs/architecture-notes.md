@@ -96,6 +96,7 @@ Opening a file, typing one letter and saving once rewrote the whole file in one 
 
 - **Spelling lives on the node (`utils/sourceSyntax.ts`).** A markdown-it core rule records the source form as `data-md` -> a global `md` attribute: list markers, `hr` markup, setext level, fence markup (or `indent` for indented code), and `__`/`_` emphasis. Wrapped `newline`/`escape` inline rules record a line break's spelling (its trailing spaces, or `\`). Headings and emphasis record only a non-default spelling. `JoinAdjacentLists` won't merge two lists whose markers differ: they are separate lists in the source.
 - **Three serializer modes, one code path.** `serializeMarkdown(editor, doc, mode)`. Conservative mode (every tiptap caller: clipboard, `getMarkdown`, fold persistence) writes canonical spellings with full `esc()`. Preferred mode writes the recorded spellings; canonical mode (Clean Up Formatting, below) writes the default ones with two-space hard breaks. Both `minimalEscape` text, adding a backslash only where markdown-it would otherwise read syntax: a backtick always, a `*`/`_` that could open or close emphasis (judged by the same flanking rules, with `\p{L}\p{N}` as word characters), a `]` before `(`/`[`/`:`/`{`, a `~` next to another, and line-start markers (`#`, `-`, `+`, `*`, `>`, `1.`, `[ ]`, a lone `===`/`---`). A text node's edges are unknown neighbours and get the cautious answer. `SourceState` fixes prosemirror-markdown's whitespace expulsion for nested marks and blockquote/list prefixes: it records each open delimiter's position AFTER the pending prefix flush and closes the last unended span, not the top one. In both minimal modes a list directly after a list of its type goes on the next line with the other marker (prosemirror-markdown's blank line between them would reload as a separator paragraph), and an email autolink stays `<me@example.com>` instead of becoming a `mailto:` link.
+- **Serializing must stay linear in file size.** Loading runs the serializer once and saving an edit runs it twice, so anything that reads all of `state.out` per write froze an 800 KB file for seconds. `SourceState` moves finished blocks from `out` into `done`, so a serializer override may look back only within the block it is writing. A single huge table or paragraph is one block and still costs quadratic time.
 - **Untouched blocks are written back verbatim (`utils/preserveSource.ts`).** At load, `loadMarkdown` splits both the source and the conservative serialization into top-level blocks with gaps between them (markdown-it block tokens with `map`, frontmatter as block 0). If the counts differ, it logs and disables verbatim reuse for that file. At save, `assemble` matches current blocks to load-time blocks (common prefix/suffix, then LCS) and emits the source text and gaps for every block whose conservative text is unchanged. Changed blocks come from the preferred serialization.
 - **Every refinement is verified, and the fallback is the plain conservative save.** `Markdown.serialize` tries style-preserving (verbatim + preferred), then block-preserving (verbatim + conservative), then plain conservative. A candidate is kept only if it reparses to the document on screen, or to what the conservative text reparses to (JSON minus `md` and `folded`). Both are needed: the conservative text drops what no save keeps (a trailing empty paragraph), but it isn't always faithful itself. It writes a blank line between two adjacent lists, and that blank line reloads as an empty paragraph. A rejected candidate logs `MDE: the ... save would not reload as the same document`, and the corpus test fails on any such log. If the conservative text equals its load-time value, the save returns the loaded bytes untouched.
 - **Edit > Clean Up Formatting** (`cleanUpFormatting`, menu -> `clean-up-formatting` IPC -> `CLEAN_UP_EVENT` on the editor DOM) rewrites the active Markdown buffer canonically: `-` bullets, `1.` renumbered lists, `**`/`*`, ATX headings, `---`, backtick fences, two-space hard breaks, minimally padded tables, one blank line between blocks. Escapes have no place in the document model, so it changes no node: it records the canonical text as the buffer's source with style `canonical`, so the next save writes it verbatim and later edits are written canonically too. The text must reparse to what a save would have written; if it doesn't, each block falls back to its conservative text, and if that fails too it refuses (`unsafe` toast). It then tries removing each backslash escape and each line's trailing whitespace one at a time, keeping a removal only if the block still reparses the same. The buffer is held dirty by the `CLEANED_UP` sentinel in `cleanDocRef` until saved, since there is no doc change for dirty tracking to see. `tests/cleanup.spec.ts` pins exact output per syntax and malformed input, and runs it over the round-trip corpus.
@@ -411,6 +412,20 @@ The `open-file` macOS event fires before `app.on('ready')` when launched via `md
 
 `open-file` with no window: a closed-but-not-quit app (macOS dock) opening a file creates a window via `createWindow(null, filePath)`, passing the path as `pendingFile` in `WindowState`. The renderer PULLS it on mount via the `get-pending-file` IPC (which clears it), rather than the main process PUSHING `open-file` on `did-finish-load` -- the push raced the renderer registering its listener, causing intermittent empty-screen loads.
 
+### Unsaved changes when a window goes away
+
+The renderer pushes whether any tab is dirty or in conflict (`set-unsaved` -> `WindowState.unsaved`), and everything that destroys a renderer asks through `mayDiscard` first: a window's `close`, View > Reload (a custom item, since `role: 'reload'` cannot be vetoed), and `before-quit`. `query-session-end` holds back a Windows shutdown. The flag lives in the main process because `close` must be vetoed synchronously; `beforeunload` needs prior user interaction and a responsive renderer.
+
+`before-quit` vetoes the quit, does its async work, then calls `app.quit()` again. That second call needs a macrotask in between: inside the first one's dispatch, microtasks included, it closes the windows but leaves the app running.
+
+`launchApp` answers every `dialog.showMessageBox` with button 0 (discard), so a dirty buffer never blocks a test's teardown.
+
+### Title bar, menu bar and native theme
+
+macOS hides the title bar and draws the app's own strip (`.app-drag-region`). Every other platform keeps the standard frame, because hiding the title bar hides the menu bar too; its title is `document.title`. Off macOS there is no app menu (Settings and Exit are in File, About in Help) and no Window menu: the `windowMenu` role brings a Close item there, and the last item to claim an accelerator wins, so Ctrl+W closed the whole window instead of the tab. `--menu-platform=win32` builds that menu on a Mac for tests.
+
+`nativeTheme.themeSource` follows the theme setting, so the menu bar, title bar and native dialogs match it even when it differs from the OS.
+
 ---
 
 ## Packaging and webpack
@@ -678,13 +693,13 @@ Five of those tests assert that NOTHING happened (no mid-burst commit, no missin
 
 The manual/automatic pair is deliberately structured so the "nothing happened" half can never be vacuous: the flush test runs the automatic case FIRST in the same app, so the assertion that manual stayed put is measured against a path that was just proven to work.
 
-The literal quit flush is not reachable from a test -- `before-quit` returns early under `--test-headless` so Playwright can close the app at all -- so the flush is exercised through the folder-close path (`unwatch-project`), which calls the identical `flushRoot`.
+The literal quit flush is not reachable from a test -- `before-quit` skips it under `--test-headless`, since Playwright quits the app on every teardown -- so the flush is exercised through the folder-close path (`unwatch-project`), which calls the identical `flushRoot`.
 
 A mutation probe caught a subtler failure than the one it was aimed at. Removing `force: true` from `listFileCheckpoints` left the deleted-file test GREEN, and the library was not the reason: a standalone script confirmed the throw. The test was passing on a **transient frame** -- after the right-click the component re-rendered with the new scope header while `checkpoints` still held the previous unscoped list, which happened to have the same length as the expected scoped one, and Playwright asserts on the first matching frame. Any assertion whose expected value also holds before the data settles is worthless. The fix was to seed a third checkpoint so the scoped count (2) can never equal the unscoped one (3), plus a negative assertion on content that only the unscoped list contains. With that, the probe goes red as it should.
 
 `makeTmpDir` calls `fs.realpathSync`. macOS hands out `/var/folders/...`, a symlink to `/private/var/...`, and isomorphic-git resolves it -- without the realpath the renderer's `projectRoot` and the main process's repo root are two different strings and every event is silently dropped.
 
-Not covered by tests: quit-time capture (`before-quit` -> `flushAll`), because `before-quit` is skipped under `isTest` -- Playwright closes the app on every teardown and a real flush would fight the harness.
+Not covered by tests: quit-time capture (`before-quit` -> `flushAll`), because the flush is skipped under `isTest` -- Playwright closes the app on every teardown and a real flush would fight the harness.
 
 ---
 
@@ -692,7 +707,7 @@ Not covered by tests: quit-time capture (`before-quit` -> `flushAll`), because `
 
 What exists today, for orientation. This list goes stale faster than the notes above -- the test suite is authoritative.
 
-- Electron shell with IPC bridge, menu bar (including Window menu with Hide/Minimize), drag-drop (with blue pulse overlay)
+- Electron shell with IPC bridge, menu bar (under the native title bar on Windows), a prompt before anything discards unsaved changes, drag-drop (with blue pulse overlay)
 - TipTap WYSIWYG editor with Markdown load/save that keeps each file's own style, plus Edit > Clean Up Formatting to rewrite the active document canonically
 - Literal plain-text editor (CodeMirror, monospace, no highlighting) for allowlisted text files; byte-exact round trip including CRLF/mixed line endings, BOM, trailing whitespace
 - File explorer icons per kind: `bi-markdown`, `bi-code-slash` (plain text, muted name), `bi-file-earmark-pdf`, `bi-file-earmark-word`
@@ -730,7 +745,7 @@ What exists today, for orientation. This list goes stale faster than the notes a
 - Toast notifications with semantic colors (danger, info variants -- separate text/border color variables for contrast in dark mode) and scale animations
 - Window dimensions and position persisted and restored on reopen (debounced 500ms save on resize/move)
 - Custom app icon (icon.icns, generated from icon.png)
-- Rainbow wave color animation on project title in the title bar (12s cycle, 0.6s stagger per letter)
+- Rainbow wave color animation on project title in the macOS title bar (12s cycle, 0.6s stagger per letter)
 - Keyboard Shortcuts help page: opens as a read-only tab from Help menu or empty-state link. Uses `initialContent` and `readOnly` tab properties.
 - Help menu with Keyboard Shortcuts item (sends `show-keyboard-shortcuts` IPC)
 - Code folding: Cmd+. on a list item with children, or on a heading, toggles fold. A folded heading hides everything down to the next heading of the same or larger rank. When folded, the content is hidden, a blue "..." badge appears after the text, and (for list items) a blue chevron caret appears to the left of the bullet/checkbox. Fold state persists across file close/reopen and external file changes, and survives reordering (Cmd+Alt+Up/Down) and splitting (Enter) the surrounding items. Clicking the caret or badge unfolds, as does any edit that would put the cursor inside the hidden content. Hovering an unfolded foldable node shows a dim gray caret that folds just that node on click.

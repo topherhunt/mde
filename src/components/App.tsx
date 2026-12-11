@@ -652,6 +652,7 @@ export default function App() {
     if (!filePath) return;
 
     const content = await buffer.serialize();
+    const versionAtWrite = buffer.version();
     // Save As writes to a user-chosen path (possibly overwriting a different file on
     // purpose), so we force the write and adopt the new file's hash as our baseline.
     const result = await window.mde.writeFileIfUnchanged(filePath, content, null);
@@ -665,7 +666,12 @@ export default function App() {
       mtime: result.mtimeMs,
       hash: result.hash,
     });
-    dispatch({ type: 'MARK_DIRTY', tabId: activeTab.id, dirty: false });
+    // As in saveActiveTab: edits made during the write are not in the file.
+    if (buffer.version() === versionAtWrite) {
+      dispatch({ type: 'MARK_DIRTY', tabId: activeTab.id, dirty: false });
+    } else {
+      triggerAutosaveRef.current();
+    }
     dispatch({ type: 'MARK_CONFLICT', tabId: activeTab.id, conflict: false });
     window.mde.watchFile(filePath);
   }, [activeTab, docBuffer]);
@@ -996,6 +1002,14 @@ export default function App() {
     }
   }, [state.tabs.length, state.projectRoot]);
 
+  const hasUnsaved = state.tabs.some(t => t.dirty || t.conflict);
+  useEffect(() => window.mde.setUnsaved(hasUnsaved), [hasUnsaved]);
+
+  // The native window title: the title bar on Windows, the Window menu on macOS.
+  useEffect(() => {
+    if (state.projectRoot) document.title = basename(state.projectRoot) || 'MDE';
+  }, [state.projectRoot]);
+
   useEffect(() => {
     if (state.projectRoot) {
       window.mde.saveLastProjectRoot(state.projectRoot);
@@ -1094,17 +1108,19 @@ export default function App() {
 
   return (
     <div className="app">
-      <div className="app-drag-region">
-        {state.projectRoot && (
-          <span className="app-title">
-            {(basename(state.projectRoot) || '').split('').map((ch, i) => (
-              <span key={i} className="app-title-letter" style={{ animationDelay: `${i * 6}s` }}>
-                {ch}
-              </span>
-            ))}
-          </span>
-        )}
-      </div>
+      {window.mde.platform === 'darwin' && (
+        <div className="app-drag-region">
+          {state.projectRoot && (
+            <span className="app-title">
+              {(basename(state.projectRoot) || '').split('').map((ch, i) => (
+                <span key={i} className="app-title-letter" style={{ animationDelay: `${i * 6}s` }}>
+                  {ch}
+                </span>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
       <div className="app-body">
         <Sidebar
           projectRoot={state.projectRoot}

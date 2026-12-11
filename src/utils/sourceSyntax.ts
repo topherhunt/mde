@@ -125,6 +125,9 @@ class SourceState extends (MarkdownSerializerState as any) {
   inlines: InlineSpan[] = [];
   // The delimiter each open bold/italic was written with, so its close matches.
   openDelims: Record<string, string> = {};
+  // Output of finished blocks, moved out of `out`: reading `out` costs time proportional to its
+  // length and happens on every write, so leaving it all there makes large files quadratic.
+  done = '';
 
   constructor(nodes: any, marks: any, mode: SerializeMode) {
     super(nodes, marks, { hardBreakNodeName: 'hardBreak' });
@@ -134,6 +137,17 @@ class SourceState extends (MarkdownSerializerState as any) {
   render(node: any, parent: any, index: number): void {
     super.render(node, parent, index);
     this.trimClosedSpans();
+    // Open spans hold positions in `out`. The two characters kept are the most any check of what
+    // was just written looks back across a block boundary.
+    if (node.isBlock && !this.inlines.length && this.out.length > 2) {
+      this.done += this.out.slice(0, -2);
+      this.out = this.out.slice(-2);
+    }
+  }
+
+  // Same answer as the base class, whose unanchored regex scans all of `out`.
+  atBlank(): boolean {
+    return this.out === '' || this.out.endsWith('\n');
   }
 
   trimClosedSpans(): void {
@@ -375,7 +389,7 @@ export function serializeMarkdown(editor: any, content: any, mode: SerializeMode
   const nodes = serializer.nodes;
   const state = new SourceState({ ...nodes, ...nodeOverrides(nodes) }, { ...serializer.marks, ...MARK_OVERRIDES, link: link(serializer.marks.link) }, mode);
   state.renderContent(content);
-  return state.out;
+  return state.done + state.out;
 }
 
 // --- Minimal escaping (preferred and canonical modes) ---

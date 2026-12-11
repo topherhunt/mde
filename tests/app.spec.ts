@@ -607,10 +607,7 @@ test.describe('Toolbar', () => {
       await expect(page.locator('.toolbar-select')).toBeVisible({ timeout: 10000 });
       await expect(page.locator('.qa-toolbar-expand')).toHaveCount(0);
 
-      const clickToggle = () => app.evaluate(({ Menu }) => {
-        const view = Menu.getApplicationMenu()!.items.find(i => i.label === 'View')!;
-        view.submenu!.items.find(i => i.label === 'Toggle Toolbar')!.click();
-      });
+      const clickToggle = () => clickMenuItem(app, 'View', 'Toggle Toolbar');
 
       await clickToggle();
       await expect(page.locator('.toolbar')).toHaveCount(0);
