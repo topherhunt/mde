@@ -17,6 +17,7 @@ import { Fragment, DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { Tab } from '../types';
 import { CLEAN_UP_EVENT, cleanUpFormatting, findHeadingByAnchor, loadMarkdown, markdownToHtml } from '../utils/markdown';
 import { SourceSyntax } from '../utils/sourceSyntax';
+import { copiedText, copySelectionAsMarkdown } from '../utils/clipboardText';
 import { ImageNode } from '../utils/imageNode';
 import { dirname } from '../utils/paths';
 import { ColorHighlight, TextColor, escapeColorSyntax } from '../utils/colorMarks';
@@ -116,39 +117,6 @@ const MarkdownTable = Table.extend({
   },
 });
 
-// The clipboard's text/plain for a copied fragment: the literal characters, with no
-// Markdown syntax (no #, -, [ ], **, backticks, fences). Blocks are separated by a
-// blank line; list items and table rows by a newline; table cells by a tab. Every
-// node recurses into its children, so no block is ever dropped from the copy.
-function fragmentToPlainText(fragment: Fragment, separator?: string): string {
-  // A cell selection copies bare tableRows (a list selection, bare listItems), with
-  // no parent node to choose their separator.
-  const sep = separator
-    ?? (['tableRow', 'listItem'].includes(fragment.firstChild?.type.name ?? '') ? '\n' : '\n\n');
-  const parts: string[] = [];
-  fragment.forEach((node: any) => {
-    const text = nodeToPlainText(node);
-    if (text) parts.push(text);
-  });
-  return parts.join(sep);
-}
-
-function nodeToPlainText(node: any): string {
-  if (node.isText) return node.text;
-  if (node.isInline) return node.type.name === 'hardBreak' ? '\n' : '';
-  if (node.isTextblock) {
-    return node.textBetween(0, node.content.size, undefined,
-      (leaf: any) => (leaf.type.name === 'hardBreak' ? '\n' : ''));
-  }
-  switch (node.type.name) {
-    case 'bulletList': case 'orderedList': case 'listItem': case 'table':
-      return fragmentToPlainText(node.content, '\n');
-    case 'tableRow': return fragmentToPlainText(node.content, '\t');
-    case 'tableCell': case 'tableHeader': return fragmentToPlainText(node.content, ' ');
-    default: return fragmentToPlainText(node.content);
-  }
-}
-
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -197,39 +165,12 @@ function listItemDepth($pos: any): number {
   return 0;
 }
 
-// The selection as Markdown source, for Copy as Markdown (the plain copy is literal
-// text). Text inside one list item drops the item's marker -- a slice carries every
-// ancestor item, so a nested task would read "- [ ] - [x] text" -- and a lone whole
-// item sheds its own marker while any sublist it carries keeps theirs.
-export function selectionToMarkdown(editor: any): string {
-  const serializer = editor.storage.markdown.serializer;
-  const { $from, $to, empty } = editor.state.selection;
-  if (empty) return '';
-  if ($from.sameParent($to) && $from.parent.isTextblock && !$from.parent.type.spec.code
-      && listItemDepth($from) > 0) {
-    return serializer.serialize(Fragment.from($from.parent.cut($from.parentOffset, $to.parentOffset))).trim();
-  }
-  const { content } = editor.state.selection.content();
-  if (content.childCount === 1) {
-    const child = content.firstChild!;
-    if ((child.type.name === 'bulletList' || child.type.name === 'orderedList') && child.childCount === 1) {
-      return serializer.serialize(child.firstChild!.content).trim();
-    }
-    if (child.type.name === 'listItem') return serializer.serialize(child.content).trim();
-  }
-  return serializer.serialize(content);
-}
-
-export function copySelectionAsMarkdown(editor: any): void {
-  const md = selectionToMarkdown(editor);
-  if (md) navigator.clipboard.writeText(md);
-}
-
-// Every copy's text/plain is literal text (fragmentToPlainText); code-only
-// selections also get plain HTML so they paste back without code formatting.
+// A copy's text/plain comes from copiedText; code-only selections are raw text in both
+// flavours, so they paste back without code formatting.
 const SmartClipboard = Extension.create({
   name: 'smartClipboard',
   addProseMirrorPlugins() {
+    const editor = this.editor as TipTapEditor;
     // Copy/cut of a selection whose only content is code -- one code block or one
     // inline code span (see the two *SelectionRange helpers): write the raw text to
     // BOTH text/plain and a plain text/html. Handling the DOM event ourselves --
@@ -266,7 +207,7 @@ const SmartClipboard = Extension.create({
             cut: (view, event) => copyCodeAsPlainText(view, event as ClipboardEvent, true),
           },
           // Rich formatting travels in the text/html ProseMirror writes alongside this.
-          clipboardTextSerializer: (slice) => fragmentToPlainText(slice.content),
+          clipboardTextSerializer: (slice) => copiedText(editor, slice),
         },
       }),
     ];
@@ -1792,6 +1733,8 @@ export default function Editor({
           setPendingPasteRef.current(withImages);
           return true;
         }
+        // MDE's own copies (ProseMirror marks them data-pm-slice) have faithful HTML beside their Markdown.
+        if (cd.getData('text/html').includes('data-pm-slice')) return false;
         const raw = cd.getData('text/plain');
         if (!raw) return false;
         const dedented = dedentPastedText(raw);

@@ -33,7 +33,7 @@ Break these and something silently corrupts, clobbers, or infinite-loops.
 - `{LIST_SEPARATOR}` **must never reach the document or disk.** Two guards in `utils/markdown.ts`; `markdownToHtml()` is the single markdown -> editor-HTML entry point and must stay that way. -> notes: Lists and tasks
 - **Fold state lives on the node as a** `folded` **attribute, never as positions in plugin state.** Position sets do not survive edits. -> notes: Folding
 - **Folding must never mark a buffer dirty or clean.** The clean snapshot is `docSignature(doc)` (drops `folded` keys), and `onTransaction`'s re-baseline skips `FOLD_CHANGE`. -> notes: Folding
-- **Clipboard `text/plain` is literal text, never Markdown.** `fragmentToPlainText` builds it block by block; never shortcut the whole slice on what it contains (a "contains a table anywhere" shortcut once silently dropped every non-table block). -> notes: Clipboard
+- **A copy's `text/plain` must never drop selected text.** A slice isn't a valid document (it can start mid-table or mid-list), so it goes through `toMarkdown` in `utils/clipboardText.ts`, never straight to the serializer, which writes a partial table as a bare `[table]`. -> notes: Clipboard
 - **Keep** `webpack.main.config.ts`**'s** `externalPackages` **in sync with** `externals`**.** A main-process external not listed there throws `Cannot find module` in the packaged app while working fine in dev. -> notes: Packaging and webpack
 - **Keep** `EnableCookieEncryption` **false while the app is ad-hoc signed.** It makes Chromium create a keychain item, and an ad-hoc designated requirement is pinned to one exact binary hash -- so every release would prompt the user for their login keychain password. MDE uses neither cookies nor `safeStorage`. Revisit only if we get a Developer ID cert. -> notes: Packaging and webpack
 - **Never remove** `forge.config.ts`**'s** `postPackage` **ad-hoc re-sign hook.** Forge leaves the macOS bundle with a signature that no longer matches it, and a BROKEN signature means "damaged, move to Trash" with no Open Anyway button -- strictly worse than no signature. The hook's `codesign --verify` gate must stay too, or the breakage is invisible until a user hits it. -> notes: Packaging and webpack
@@ -94,7 +94,7 @@ Short form. Follow the `-> notes:` pointer before changing any of these.
 
 ### Clipboard and paste
 
-- Every copy's `text/plain` is the literal text with no Markdown syntax (blank line between blocks, newline between list items and table rows, tab between cells); rich formatting rides in `text/html`. Markdown source comes only from Copy as Markdown (Edit menu, or right-click inside a selection). A selection whose only content is one code block or inline code span (part or whole) also gets plain `text/html`, so it never pastes back as code. -> notes: Clipboard
+- A copy of more than one line puts Markdown source on `text/plain`; a copy within one line (or of cells in one table row, tab-separated) is the literal text. Rich formatting rides in `text/html` either way. Copy as Markdown (Edit menu, or right-click inside a selection) writes the source whatever the size, and no HTML. A selection whose only content is one code block or inline code span (part or whole) also gets plain `text/html`, so it never pastes back as code. -> notes: Clipboard
 - `handlePaste` intercepts list-shaped plain text and routes it through MDE's own file-load pipeline, so a pasted list is structurally identical to a loaded one. This is what actually fixes real-world (Obsidian) list pastes -- `transformPastedText` never fires when the clipboard carries `text/html`. -> notes: Paste and input rules
 - `BacktickWrap`: a backtick typed over a non-empty single-line selection wraps it in inline code.
 
@@ -187,7 +187,7 @@ All verification goes through E2E tests -- do not start the app interactively to
 
 ## Current status
 
-198 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
+199 E2E tests. The app has been manually tested and is in active use. Packaged app is named `MDE.app` (productName "MDE" in package.json, name "MDE" in forge.config.ts packagerConfig).
 
 For what exists today, see the **Feature inventory** in `docs/architecture-notes.md` (and README.md for the user-facing summary). The test suite is the authoritative answer to "is this implemented?".
 

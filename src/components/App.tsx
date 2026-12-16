@@ -6,7 +6,7 @@ import Toolbar, { TOGGLE_TOOLBAR_HINT } from './Toolbar';
 
 // Must match the .toolbar-leaving transition in index.css.
 const TOOLBAR_SLIDE_MS = 200;
-import Editor, { copySelectionAsMarkdown, getFoldedPositions, applyFoldPositions, foldPosToLineNumbers, lineNumbersToFoldPositions } from './Editor';
+import Editor, { getFoldedPositions, applyFoldPositions, foldPosToLineNumbers, lineNumbersToFoldPositions } from './Editor';
 import ConflictBanner from './ConflictBanner';
 import FindBar from './FindBar';
 import LinkBar from './LinkBar';
@@ -18,6 +18,7 @@ import ImagePreview from './ImagePreview';
 import PlainTextEditor, { PlainTextHandle } from './PlainTextEditor';
 import { fileKind } from '../utils/fileKinds';
 import { CLEAN_UP_EVENT } from '../utils/markdown';
+import { copySelectionAsMarkdown } from '../utils/clipboardText';
 import { DeleteConfirmDialog, ExportConflictDialog, copyFilePath, relativeToProject } from './FileContextMenu';
 import { markdownToDoc, exportableDoc, docToPdfHtml, docToDocx, ExportFormat } from '../utils/exportDocument';
 import { Editor as TipTapEditor } from '@tiptap/react';

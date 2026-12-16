@@ -1372,7 +1372,7 @@ test.describe('Todo lists', () => {
     expect(saved).toContain('- plain');
   });
 
-  test('copying one or several list items omits the hyphens', { tag: '@clipboard' }, async () => {
+  test('copying one list item omits the hyphen, several keep theirs', { tag: '@clipboard' }, async () => {
     ({ app, page } = await launchApp());
 
     await openMarkdown('- alpha\n- beta\n- gamma\n', 'copy.md');
@@ -1389,9 +1389,8 @@ test.describe('Todo lists', () => {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+c');
 
-    // Several items: one line each, no hyphens, no blank lines between them.
     const clipMulti = await page.evaluate(() => navigator.clipboard.readText());
-    expect(clipMulti).toBe('alpha\nbeta\ngamma');
+    expect(clipMulti).toBe('- alpha\n- beta\n- gamma');
   });
 });
 
@@ -1967,7 +1966,7 @@ test.describe('Selecting across a fold', { tag: '@clipboard' }, () => {
     await page.keyboard.press('ControlOrMeta+c');
     const clip = await page.evaluate(() => navigator.clipboard.readText());
     expect(clip.trim()).toBe([
-      'Intro text.', '', 'Section A', '', 'Body of A.', '', 'Subsection A1', '', 'Body of A1.', '', 'Section B', '', 'Body of B.',
+      'Intro text.', '', '## Section A', '', 'Body of A.', '', '### Subsection A1', '', 'Body of A1.', '', '## Section B', '', 'Body of B.',
     ].join('\n'));
     const html = await clipboardHTML();
     expect(html).toContain('Body of A.');
@@ -1984,7 +1983,7 @@ test.describe('Selecting across a fold', { tag: '@clipboard' }, () => {
 
     await page.keyboard.press('ControlOrMeta+c');
     const all = await page.evaluate(() => navigator.clipboard.readText());
-    expect(all.trim()).toBe(HEADINGS_DOC.trim().replace(/^#+ /gm, ''));
+    expect(all).toBe(HEADINGS_DOC.trim());
   });
 
   test('dragging a selection across a folded list item leaves it folded, and copy includes the hidden sublist', async () => {
@@ -1999,7 +1998,7 @@ test.describe('Selecting across a fold', { tag: '@clipboard' }, () => {
 
     await page.keyboard.press('ControlOrMeta+c');
     const clip = await page.evaluate(() => navigator.clipboard.readText());
-    expect(clip).toBe('Above\nParent item\nChild item\nGrandchild\nBelow');
+    expect(clip).toBe('- Above\n- Parent item\n  - Child item\n    - Grandchild\n- Below');
     const html = await clipboardHTML();
     expect(html).toContain('Child item');
     expect(html).toContain('Grandchild');
@@ -2052,7 +2051,7 @@ test.describe('Open file with no window', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('Table cell copy', () => {
-  test('copying one cell yields its text, several cells tab-separated rows, and select-all keeps the prose AND the table', { tag: '@clipboard' }, async () => {
+  test('copying one cell yields its text, one row tab-separated cells, several rows a Markdown table, and select-all the whole document', { tag: '@clipboard' }, async () => {
     ({ app, page } = await launchApp());
 
     await openMarkdown(
@@ -2069,25 +2068,30 @@ test.describe('Table cell copy', () => {
     expect(single.trim()).toBe('one');
     expect(single).not.toContain('[table]');
 
-    // Drag from the first body cell to the last -> a CellSelection across all 4 body cells.
-    const a = await editor.locator('td', { hasText: 'one' }).boundingBox();
-    const b = await editor.locator('td', { hasText: 'four' }).boundingBox();
-    if (!a || !b) throw new Error('cell bounding boxes not found');
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
-    await page.mouse.up();
-    await expect(editor.locator('td.selectedCell')).toHaveCount(4, { timeout: 3000 });
-    await page.keyboard.press('ControlOrMeta+c');
-    // Cells tab-separated, rows newline-separated.
-    expect(await readClip()).toBe('one\ttwo\nthree\tfour');
+    // Drag from the first body cell to another -> a CellSelection.
+    const dragCells = async (to: string, count: number) => {
+      const a = await editor.locator('td', { hasText: 'one' }).boundingBox();
+      const b = await editor.locator('td', { hasText: to }).boundingBox();
+      if (!a || !b) throw new Error('cell bounding boxes not found');
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+      await page.mouse.up();
+      await expect(editor.locator('td.selectedCell')).toHaveCount(count, { timeout: 3000 });
+      await page.keyboard.press('ControlOrMeta+c');
+    };
+    await dragCells('two', 2);
+    expect(await readClip()).toBe('one\ttwo');
+    // Body rows alone: the first one serves as the header Markdown requires.
+    await dragCells('four', 4);
+    expect(await readClip()).toBe('| one | two |\n| --- | --- |\n| three | four |');
 
     await editor.locator('p', { hasText: 'Closing paragraph' }).click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+c');
-    // Every block survives as plain text; the table's cells are tab-separated.
     expect(await readClip()).toBe(
-      'Big Heading\n\nIntro paragraph here.\n\nfirst bullet\nsecond bullet\n\nA\tB\none\ttwo\nthree\tfour\n\nClosing paragraph.');
+      '# Big Heading\n\nIntro paragraph here.\n\n- first bullet\n- second bullet\n\n'
+      + '| A | B |\n| --- | --- |\n| one | two |\n| three | four |\n\nClosing paragraph.');
   });
 });
 
@@ -2491,7 +2495,7 @@ test.describe('Backtick wrap', () => {
 // ---------------------------------------------------------------------------
 
 test.describe('Code fence copy', { tag: '@clipboard' }, () => {
-  test('copying inside, all of, or across a code block is plain text, and pastes into prose as plain text', async () => {
+  test('copying code alone is plain text and pastes into prose as such, while code copied with other text keeps its fence', async () => {
     ({ app, page } = await launchApp());
     const editor = page.locator('.tiptap:visible');
     // Positions: heading 0..7 ("Title" at 1..6), code block 7..34 (text 8..33),
@@ -2523,9 +2527,9 @@ test.describe('Code fence copy', { tag: '@clipboard' }, () => {
     // of the next line: the slice holds empty heading/paragraph shells but no text.
     expect(await copyWith('ed.commands.setTextSelection({ from: 6, to: 35 })'))
       .toBe('const x = 1;\nconst y = 2;');
-    // Text outside the block is selected too: still no fence, no heading marker.
+    // Text outside the block is selected too: Markdown, fence and all.
     expect(await copyWith('ed.commands.setTextSelection({ from: 2, to: 24 })'))
-      .toBe('itle\n\nconst x = 1;\ncon');
+      .toBe('# itle\n\n```\nconst x = 1;\ncon\n```');
 
     // Code copied from a fence and pasted into prose stays plain text, not a new code block.
     await openMarkdown('Intro line.\n\n```\nhello world\n```\n', 'code2.md');
@@ -2540,7 +2544,7 @@ test.describe('Code fence copy', { tag: '@clipboard' }, () => {
     await expect(editor.locator('pre')).toHaveCount(1);
   });
 
-  test('copying part or all of an inline code span is verbatim text, and so is a mixed copy', async () => {
+  test('copying part or all of an inline code span is verbatim text, and so is a copy of the rest of its line', async () => {
     ({ app, page } = await launchApp());
     // Positions: "Use " is 1..5, the code span "like this" 5..14, " here." after it.
     await openMarkdown('Use `like this` here.\n\nTarget:\n', 'inline.md');
@@ -2808,7 +2812,7 @@ test.describe('Backspace on an empty list item', () => {
 });
 
 test.describe('Copying a task item', { tag: '@clipboard' }, () => {
-  test('copying one nested task or several tasks yields their text alone, no "- [ ]" markers', async () => {
+  test('copying one nested task yields its text alone, and several tasks keep their "- [ ]" markers', async () => {
     ({ app, page } = await launchApp());
     const editor = page.locator('.tiptap:visible');
 
@@ -2823,18 +2827,18 @@ test.describe('Copying a task item', { tag: '@clipboard' }, () => {
     await editor.click();
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+c');
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('one\ntwo');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('- [ ] one\n- [x] two');
   });
 });
 
-test.describe('Plain-text clipboard', { tag: '@clipboard' }, () => {
-  test('every copy puts literal text on text/plain, keeps rich HTML, and Cmd+Shift+V pastes the literal text', async () => {
+test.describe('Copied text', { tag: '@clipboard' }, () => {
+  test('a multi-line copy puts Markdown on text/plain beside rich HTML, Cmd+V in MDE pastes the rich version, and Cmd+Shift+V the Markdown source', async () => {
     ({ app, page } = await launchApp());
-    await openMarkdown([
+    const source = [
       '# Heading',
       '',
       'Some **bold**, *italic*, ~~struck~~, ==marked== and [a link](https://example.com).\\',
-      'Second line `code`.',
+      'Second line `code` with snake_case and a [bracket].',
       '',
       '> Quoted line.',
       '',
@@ -2842,10 +2846,13 @@ test.describe('Plain-text clipboard', { tag: '@clipboard' }, () => {
       '2. second',
       '',
       '- [x] done task',
+      '  - nested',
       '',
       '---',
       '',
-    ].join('\n'), 'plain.md');
+      'End.',
+    ].join('\n');
+    await openMarkdown(`${source}\n`, 'plain.md');
     const editor = page.locator('.tiptap:visible');
     await expect(editor.locator('strong')).toHaveText('bold', { timeout: 5000 });
 
@@ -2853,33 +2860,86 @@ test.describe('Plain-text clipboard', { tag: '@clipboard' }, () => {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+c');
 
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe([
-      'Heading',
-      '',
-      'Some bold, italic, struck, marked and a link.',
-      'Second line code.',
-      '',
-      'Quoted line.',
-      '',
-      'first',
-      'second',
-      '',
-      'done task',
-    ].join('\n'));
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
     const html = await app.evaluate(({ clipboard }) => clipboard.readHTML());
     expect(html).toMatch(/<strong>bold<\/strong>/);
     expect(html).toMatch(/<a [^>]*href="https:\/\/example.com"/);
 
-    await editor.evaluate((el) => (el as any).editor.commands.focus('end'));
+    const target = await openMarkdown('Target.\n', 'target.md');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(editor.locator('li[data-checked="true"] li')).toHaveText('nested', { timeout: 3000 });
+    expect((await saveAndRead(target)).trim()).toBe(source);
+
+    await openMarkdown('Target.\n', 'target2.md');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+Shift+v');
-    await expect(editor).toContainText('done taskHeading', { timeout: 3000 });
-    // Literal text: no second heading, bold, or list was created by the paste.
-    await expect(editor.locator('h1')).toHaveCount(1);
-    await expect(editor.locator('strong')).toHaveCount(1);
-    await expect(editor.locator('li')).toHaveCount(3);
+    await expect(editor).toContainText('# Heading', { timeout: 3000 });
+    await expect(editor).toContainText('- [x] done task');
+    await expect(editor.locator('h1, strong, li')).toHaveCount(0);
+
+    // A copied list pastes from its HTML too, not through the list-paste interceptor: the
+    // Markdown has no outer bullet here, so only the HTML can bring it back.
+    await openMarkdown('- 1. one\n  2. two\n', 'numbered.md');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ControlOrMeta+c');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('1. one\n2. two');
+    await openMarkdown('Target.\n', 'target3.md');
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(editor).toContainText('two', { timeout: 3000 });
+    await expect(editor.locator('ul > li > ol > li')).toHaveText(['one', 'two']);
   });
 
-  test('Copy as Markdown (Edit menu or right-click) copies the selection\'s source, right-click Copy is literal, and no selection shows no menu', async () => {
+  test('a multi-line copy that starts or ends partway through a structure is still clean Markdown', async () => {
+    ({ app, page } = await launchApp());
+    const editor = page.locator('.tiptap:visible');
+    // Copies from just before `from` to just after `to`; `edge` instead starts at the END of
+    // `from`'s line and stops at the START of `to`'s.
+    const copySpan = async (from: string, to: string, edge = false) => {
+      await page.evaluate(() => navigator.clipboard.writeText(''));
+      await editor.evaluate((el, o) => {
+        const ed = (el as any).editor;
+        const range: { from?: number; to?: number } = {};
+        ed.state.doc.descendants((node: any, pos: number) => {
+          if (!node.isTextblock) return;
+          const a = node.textContent.indexOf(o.from);
+          const b = node.textContent.indexOf(o.to);
+          if (a >= 0 && range.from === undefined) range.from = o.edge ? pos + 1 + node.content.size : pos + 1 + a;
+          if (b >= 0 && range.to === undefined) range.to = o.edge ? pos + 1 : pos + 1 + b + o.to.length;
+        });
+        if (range.from === undefined || range.to === undefined) throw new Error('copySpan: text not found');
+        ed.chain().focus().setTextSelection(range).run();
+      }, { from, to, edge });
+      await page.keyboard.press('ControlOrMeta+c');
+      return page.evaluate(() => navigator.clipboard.readText());
+    };
+
+    await openMarkdown([
+      'Intro.', '', '* top', '  * mid', '    * [ ] deep one', '    * [x] deep two', '  * mid two', '* last', '', '## Next', '',
+      '| A | B |', '| :-- | --- |', '| uno | dos |', '| tres | cuatro |', '| cinco | seis |', '', 'After.', '',
+    ].join('\n'), 'partial.md');
+    await expect(editor.locator('td').first()).toBeVisible();
+
+    // The file's own `*` bullets, and no markers for the parents the selection left out.
+    expect(await copySpan('deep one', 'deep two')).toBe('* [ ] deep one\n* [x] deep two');
+    expect(await copySpan('one', 'deep two')).toBe('* [ ] one\n* [x] deep two');
+    expect(await copySpan('deep two', 'last')).toBe('* [x] deep two\n* mid two\n* last');
+    // An item with its sublist is several lines, so it keeps its own marker.
+    expect(await copySpan('mid', 'deep two')).toBe('* mid\n  * [ ] deep one\n  * [x] deep two');
+    // Lines only touched at their edge leave nothing behind; what's left is one line, so literal.
+    expect(await copySpan('mid two', 'Next', true)).toBe('last');
+    expect(await copySpan('Intro.', 'mid two', true)).toBe('* top\n  * mid\n    * [ ] deep one\n    * [x] deep two');
+    // Out of a table from partway through a body row: nothing is dropped or shifted a column.
+    expect(await copySpan('cuatro', 'After.')).toBe('|  | cuatro |\n| --- | --- |\n| cinco | seis |\n\nAfter.');
+    expect(await copySpan('Next', 'uno')).toBe('## Next\n\n| A | B |\n| :--- | --- |\n| uno |  |');
+  });
+
+  test('Copy as Markdown (Edit menu or right-click) copies the selection\'s source, right-click Copy matches Cmd+C, and no selection shows no menu', async () => {
     ({ app, page } = await launchApp());
     const editor = page.locator('.tiptap:visible');
     const clip = () => page.evaluate(() => navigator.clipboard.readText());

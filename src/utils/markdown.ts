@@ -1,5 +1,5 @@
 import { Editor, createNodeFromContent } from '@tiptap/react';
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Fragment, Node as PMNode } from '@tiptap/pm/model';
 import { Blocks, assemble, canonicalize, splitBlocks, splitFrontmatter } from './preserveSource';
 import { serializeMarkdown } from './sourceSyntax';
 
@@ -251,6 +251,17 @@ export const Markdown = {
     return src.crlf ? output.replace(/\n/g, '\r\n') : output;
   },
 };
+
+// Part of a document as Markdown for the clipboard: the file's own spellings and minimal
+// escaping when that reparses the same as the conservative text, else the conservative text.
+export function blocksToMarkdown(editor: Editor, content: Fragment): string {
+  // Frontmatter is only written as such at the top of a `doc`.
+  const doc = editor.schema.topNodeType.create(null, content);
+  const conservative = canonicalize(serializeMarkdown(editor, doc, 'conservative'));
+  const styled = canonicalize(serializeMarkdown(editor, doc, 'preferred'));
+  const faithful = reparseKey(editor, styled) === reparseKey(editor, conservative);
+  return (faithful ? styled : conservative).replace(/\n+$/, '');
+}
 
 // --- Clean Up Formatting ---
 

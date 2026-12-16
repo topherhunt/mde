@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Editor as TipTapEditor } from '@tiptap/react';
 
-// Right-click menu over selected text: Copy (literal text) or Copy as Markdown. Opens
+// Right-click menu over selected text: Copy (same as Cmd+C) or Copy as Markdown. Opens
 // only when the click lands inside a non-empty selection; an image's own menu wins.
 export default function TextContextMenu({ editor, copyAsMarkdown }: {
   editor: TipTapEditor;
