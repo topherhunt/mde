@@ -74,8 +74,6 @@ export function cleanParsedListHtml(html: string): string {
   let clean = html;
   // Replace separator placeholders with empty paragraphs
   clean = clean.replace(/<p>\{LIST_SEPARATOR\}<\/p>/g, '<p></p>');
-  // Force all lists tight so tiptap-markdown won't add blank lines between items on save
-  clean = clean.replace(/<(ul|ol)>/g, '<$1 data-tight="true">');
   // Unwrap <p> inside <li> (loose list artifact) so items serialize as tight
   clean = clean.replace(/<li>\s*<p>([\s\S]*?)<\/p>\s*<\/li>/g, '<li>$1</li>');
   // An item that opens with a list (`- 1. x`) needs an empty first paragraph: listItem's schema

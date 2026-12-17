@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { launchApp, fixturePath, clickMenuItem } from './electron-helpers';
+import { launchApp, fixturePath, clickMenuItem, waitForDocument } from './electron-helpers';
 import { ElectronApplication, Page } from 'playwright';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -2708,7 +2708,7 @@ async function openMarkdown(content: string, name = 'tasks.md'): Promise<string>
   }, tmpFile);
   // Tests that open several files act on `.tiptap:visible`, so the new tab must be the shown one.
   await expect(page.locator('.tab.active')).toContainText(name, { timeout: 5000 });
-  await expect(page.locator('.tiptap:visible').locator('li, p').first()).toBeVisible({ timeout: 5000 });
+  await waitForDocument(page);
   return tmpFile;
 }
 

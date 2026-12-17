@@ -1,4 +1,5 @@
 import { _electron as electron, ElectronApplication, Page } from 'playwright';
+import { expect } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -70,6 +71,15 @@ export async function launchApp(
   await page.waitForSelector('.app', { timeout: 10000 });
 
   return { app, page };
+}
+
+// Waits until the visible Markdown editor holds its file. The tab and an empty editor appear first and the text is read from disk after, so waiting on either alone can act on the empty document. Not for a file whose document is empty.
+export async function waitForDocument(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => {
+    const el = Array.from(document.querySelectorAll('.tiptap')).find((e) => (e as HTMLElement).offsetParent !== null) as any;
+    const doc = el?.editor.state.doc;
+    return !!doc && (doc.childCount > 1 || doc.firstChild.type.name !== 'paragraph' || doc.firstChild.content.size > 0);
+  }), { message: 'the file has loaded into the editor', timeout: 5000 }).toBe(true);
 }
 
 // Clicks an application-menu item by its label path, e.g. ('File', 'Export', 'as .PDF'). The

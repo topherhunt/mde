@@ -2,7 +2,7 @@ import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { launchApp } from './electron-helpers';
+import { launchApp, waitForDocument } from './electron-helpers';
 
 // Edit > Clean Up Formatting rewrites the active document in canonical Markdown. Every case
 // checks the exact bytes written, that the result reopens as the same document, and that a
@@ -37,6 +37,7 @@ async function openPath(file: string): Promise<void> {
   }, file);
   const name = path.basename(file).replace(/[.]/g, '\\.');
   await expect(page.locator('.tab.active')).toHaveText(new RegExp(`^${name}`), { timeout: 5000 });
+  if (file.endsWith('.md')) await waitForDocument(page);
 }
 
 async function open(name: string, src: string, ext = 'md'): Promise<string> {
@@ -44,7 +45,6 @@ async function open(name: string, src: string, ext = 'md'): Promise<string> {
   const file = path.join(dir, `${name}.${ext}`);
   fs.writeFileSync(file, src);
   await openPath(file);
-  if (ext === 'md') await expect(page.locator('.tiptap:visible')).toBeVisible();
   return file;
 }
 

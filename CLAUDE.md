@@ -88,7 +88,7 @@ Short form. Follow the `-> notes:` pointer before changing any of these.
 - Checkbox click is hit-tested by hand against the `CHECKBOX_*` constants in Editor.tsx, which MUST stay in sync with the `li[data-checked]::before` rule in index.css. -> notes: Lists and tasks
 - `ListItemBackspace` (needs `priority: 1000` to beat ListKit) deletes an empty item and moves the cursor up, instead of outdenting.
 - Custom extensions: `CmdEnterCycle` (Cmd+Enter, 3-state cycle, never inserts a line break), `TabHandler` (Tab/Shift+Tab, always captured by the editor), `MoveBlock` (Cmd+Alt+Up/Down).
-- Loose lists: blank lines between items split them into separate lists via a `{LIST_SEPARATOR}` placeholder; all lists are forced tight on load; `JoinAdjacentLists` re-merges them when the separator is deleted. -> notes: Lists and tasks
+- Loose lists: blank lines between items split them into separate lists via a `{LIST_SEPARATOR}` placeholder; a list loads as tight unless every gap between its items is blank, so a save never adds blank lines that would split it; `JoinAdjacentLists` re-merges them when the separator is deleted. -> notes: Lists and tasks
 - Cmd+. folds a list item with children or a heading section. Folds survive edits, reordering, and splitting; any edit that would hide the cursor releases the fold. Hovering a foldable node shows a click-to-fold caret (gutter for list items, inline for headings). -> notes: Folding
 - Fold state persists to `mde-state.json` keyed by file path as 1-based markdown line numbers, matched back by `{kind, text}`. -> notes: Folding
 

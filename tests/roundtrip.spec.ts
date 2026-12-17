@@ -2,7 +2,7 @@ import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { launchApp } from './electron-helpers';
+import { launchApp, waitForDocument } from './electron-helpers';
 
 // The round-trip corpus: every file in fixtures/roundtrip is a Markdown style someone
 // writes. Saving must keep the file's own style -- byte-for-byte where untouched, and in
@@ -40,7 +40,7 @@ async function open(name: string, src: string): Promise<string> {
     BrowserWindow.getAllWindows()[0].webContents.send('open-file', p);
   }, file);
   await expect(page.locator('.tab.active')).toHaveText(new RegExp(`^${name}\\.md`), { timeout: 5000 });
-  await expect(page.locator('.tiptap:visible')).toBeVisible();
+  await waitForDocument(page);
   return file;
 }
 
@@ -133,6 +133,9 @@ const EDITS: [string, string, string][] = [
   ['table-aligned', 'Apple', '| Name | Qty |\n| :--- | ---: |\n| AppleZ | 3 |\n'],
   ['table-unpadded', 'a', '| aZ | b |\n| --- | :---: |\n| 1 | 2 |\n'],
   ['loose-list', 'two', '- one\n\n- twoZ\n\n- three\n'],
+  ['numbered-in-bullet', 'three', '- 1. one\n  2. two\n- threeZ\n'],
+  ['loose-paragraphs', 'second para', '- a\n\n  first para\n\n- b\n\n  second paraZ\n'],
+  ['tight-after-paragraph', 'c', '- a\n\n  para\n- b\n- cZ\n'],
   ['blockquote-lazy', 'lazily', '> quoted line\n> continued lazilyZ\n'],
   ['html-block', 'Hidden', '<details>\n<summary>More</summary>\n\nHiddenZ\n\n</details>\n'],
   ['html-inline', 'break', 'Use <kbd>Cmd</kbd> and a<br>breakZ.\n'],

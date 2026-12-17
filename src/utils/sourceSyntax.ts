@@ -46,6 +46,29 @@ function recordSyntax(state: any): void {
   walk(state.tokens);
 }
 
+// Marks each list tight unless its source puts a blank line before every item after the first.
+// Without the mark, tiptap-markdown calls a list loose if a <p> appears anywhere inside it, and a
+// save then writes blank lines between its items, which reload as separate lists.
+function recordTightLists(state: any): void {
+  const lines: string[] = state.src.split('\n');
+  const open: { list: any; items: number; spaced: boolean; paragraphs: boolean }[] = [];
+  for (const t of state.tokens) {
+    const top = open[open.length - 1];
+    if (t.type === 'bullet_list_open' || t.type === 'ordered_list_open') {
+      open.push({ list: t, items: 0, spaced: true, paragraphs: false });
+    } else if (t.type === 'bullet_list_close' || t.type === 'ordered_list_close') {
+      if (!(top.spaced && top.paragraphs)) top.list.attrSet('data-tight', 'true');
+      open.pop();
+    } else if (t.type === 'list_item_open') {
+      // A blank line inside a blockquote still has its `>`.
+      if (top.items++ > 0 && !/^[\s>]*$/.test(lines[t.map[0] - 1])) top.spaced = false;
+    } else if (t.type === 'paragraph_open' && top && t.level === top.list.level + 2 && !t.hidden) {
+      // markdown-it hides the paragraphs directly inside a tight list's items.
+      top.paragraphs = true;
+    }
+  }
+}
+
 // markdown-it's break tokens carry no markup, so the inline rules that make them are wrapped to
 // record what preceded the newline: the trailing spaces (none, one, or a hard break's 2+), or a
 // backslash.
@@ -74,6 +97,7 @@ export function installSourceSyntax(md: any): void {
   if (installed.has(md)) return;
   installed.add(md);
   md.core.ruler.after('inline', 'mde_source_syntax', recordSyntax);
+  md.core.ruler.after('inline', 'mde_tight_lists', recordTightLists);
   wrapBreakRule(md, 'newline', (state) =>
     state.src.charCodeAt(state.pos) === 0x0a ? (/ *$/.exec(state.pending) as RegExpExecArray)[0] : null);
   wrapBreakRule(md, 'escape', (state) =>
